@@ -127,11 +127,11 @@ test.describe('mocked UI E2E (broad coverage)', () => {
     await dialog.getByRole('button', { name: 'Add Expense' }).click();
     await expect(page.getByText('Expense added.')).toBeVisible();
 
-    const expenseRows = dialog.locator('#sunflow-settings-panel-expenses table tbody tr');
-    const before = await expenseRows.count();
-    await expenseRows.last().locator('button[type="button"]').click();
+    const newExpense = dialog.locator('#sunflow-settings-panel-expenses table tbody tr', { hasText: 'Maintenance' });
+    await expect(newExpense).toHaveCount(1);
+    await newExpense.locator('button[type="button"]').click();
     await toasts.getByRole('button', { name: 'Remove', exact: true }).click();
-    await expect(expenseRows).toHaveCount(before - 1);
+    await expect(newExpense).toHaveCount(0);
   });
 
   test('settings: appliances list can be saved', async ({ page }) => {
