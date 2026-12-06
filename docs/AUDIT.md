@@ -3,6 +3,12 @@
 Date: 2026-01-15
 Branch: `audit-2026-01-15-security-hardening`
 
+> **Update 2026-12 (SunFlow 2.0):** the optional token described below is no longer the only protection.
+> Every change now needs an admin password (set on first use) or `SUNFLOW_ADMIN_TOKEN`; write requests from
+> foreign origins are rejected (CSRF); secrets are masked for everyone who is not logged in; a Content
+> Security Policy is active; the inverter poll can no longer crash the process on a malformed answer.
+> See the README section "Security & Hardening" and the env var reference at the end of this file.
+
 ## Architecture (as implemented)
 
 - Single-container “monolith”: React/Vite static frontend served from the same Express backend.
@@ -99,7 +105,7 @@ Notes:
 ## Operational recommendations
 
 - Prefer pinning images by version tag or digest in Compose (avoid `:latest` for predictable rollbacks).
-- Keep secrets out of config responses when possible; if you set `SUNFLOW_ADMIN_TOKEN`, secrets are redacted for non-admin requests.
+- Secrets are masked in config responses for everyone who is not logged in as admin (since 2.0).
 
 See also:
 - Practical self-hosting checklist: [SECURITY.md](../SECURITY.md)
@@ -107,8 +113,10 @@ See also:
 
 ## Env var reference (added/used)
 
-- `SUNFLOW_ADMIN_TOKEN`: if set, write/admin routes require `Authorization: Bearer <token>`.
-- `SUNFLOW_PROTECT_SECRETS`: default `true` when `SUNFLOW_ADMIN_TOKEN` is set; set to `false` to disable redaction.
+- Admin password (since 2.0): set on first use, stored as a scrypt hash in `DATA_DIR/auth.json`; delete that file to reset it.
+- `SUNFLOW_ADMIN_TOKEN`: optional token for scripts; `Authorization: Bearer <token>` is accepted for write/admin routes.
+- `SUNFLOW_AUTH_DISABLED`: `true` turns the admin login off (1.x behaviour, e.g. behind an authenticating proxy).
+- `SUNFLOW_PROTECT_SECRETS`: default `true` (mask secrets for non-admins); set to `false` to disable masking.
 - `CORS_ORIGIN` / `SUNFLOW_CORS_ORIGIN`: comma-separated allowlist for browsers.
 - `CORS_DISABLED` / `SUNFLOW_CORS_DISABLED`: set to `true` to disable CORS middleware entirely.
 - `TRUST_PROXY`: set to `1`/`true` when behind a reverse proxy.

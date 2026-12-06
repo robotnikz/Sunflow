@@ -69,10 +69,11 @@ describe('Backend API (integration)', () => {
 
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sunflow-test-'));
     process.env.DATA_DIR = dataDir;
+    // These tests are about data handling, not access control (see api.auth*.test.ts).
+    process.env.SUNFLOW_AUTH_DISABLED = 'true';
 
     // Import after env vars are set so server.js picks them up.
     vi.resetModules();
-    // @ts-ignore importing JS module without types for this dynamic import
     const mod = (await import('../server.js')) as unknown as {
       app: any;
       shutdown: (exitProcess?: boolean) => void | Promise<void>;
@@ -85,6 +86,7 @@ describe('Backend API (integration)', () => {
       await Promise.resolve(shutdown?.(false));
     } finally {
       delete process.env.DATA_DIR;
+      delete process.env.SUNFLOW_AUTH_DISABLED;
       await rmDirWithRetries(dataDir);
     }
   });

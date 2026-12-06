@@ -710,6 +710,34 @@ const DE: Record<string, string> = {
   'reserve': 'Reserve',
   'Calculated based on current load': 'Basierend auf aktueller Last berechnet',
   'Battery temperature unavailable': 'Batterietemperatur nicht verfügbar',
+  'Set admin password': 'Admin-Passwort festlegen',
+  'Admin login': 'Admin-Anmeldung',
+  'Protect your settings: choose a password. Everyone can still view the dashboard, but only you can change settings.': 'Schützen Sie Ihre Einstellungen mit einem Passwort. Das Dashboard bleibt für alle sichtbar, ändern können nur Sie.',
+  'Enter the admin password to change settings.': 'Geben Sie das Admin-Passwort ein, um Einstellungen zu ändern.',
+  'Password': 'Passwort',
+  'Repeat password': 'Passwort wiederholen',
+  'The password needs at least 8 characters.': 'Das Passwort braucht mindestens 8 Zeichen.',
+  'The passwords do not match.': 'Die Passwörter stimmen nicht überein.',
+  'Wrong password.': 'Falsches Passwort.',
+  'Setting the password failed': 'Das Passwort konnte nicht gesetzt werden',
+  'Password must be at least 8 characters': 'Das Passwort braucht mindestens 8 Zeichen',
+  'Set password': 'Passwort festlegen',
+  'Log in': 'Anmelden',
+  'Admin access': 'Admin-Zugang',
+  'Current password': 'Aktuelles Passwort',
+  'New password': 'Neues Passwort',
+  'Sign out': 'Abmelden',
+  'Change password': 'Passwort ändern',
+  'Password not changed': 'Passwort nicht geändert',
+  'Password changed': 'Passwort geändert',
+  'Other devices have been signed out.': 'Andere Geräte wurden abgemeldet.',
+  'Check the current password.': 'Bitte das aktuelle Passwort prüfen.',
+  'Settings unavailable': 'Einstellungen nicht verfügbar',
+  'Could not reach the SunFlow server.': 'Der SunFlow-Server ist nicht erreichbar.',
+  'Signed out': 'Abgemeldet',
+  'Settings are locked again.': 'Die Einstellungen sind wieder gesperrt.',
+  'Please log in again': 'Bitte erneut anmelden',
+  'Your login has expired. Log in and save again.': 'Ihre Anmeldung ist abgelaufen. Melden Sie sich an und speichern Sie erneut.',
 };
 
 type I18nContextValue = {
@@ -758,14 +786,23 @@ export function useI18n(): I18nContextValue {
   const ctx = useContext(I18nContext);
   if (ctx) return ctx;
 
-  // Fallback (tests / isolated renders)
+  // Fallback (tests / isolated renders). Cached per language so `t` keeps its identity
+  // between renders, like the provider's memoised value (hooks list it as a dependency).
   const mode = getLanguageMode();
   const language = resolveLanguage(mode);
-  return {
-    language,
-    locale: resolveLocale(language),
-    languageMode: mode,
-    setLanguageMode: (m) => setLanguageMode(m),
-    t: (english) => (language === 'de' ? (DE[english] ?? english) : english),
-  };
+  const key = `${mode}:${language}`;
+  let cached = fallbackValues.get(key);
+  if (!cached) {
+    cached = {
+      language,
+      locale: resolveLocale(language),
+      languageMode: mode,
+      setLanguageMode: (m) => setLanguageMode(m),
+      t: (english) => (language === 'de' ? (DE[english] ?? english) : english),
+    };
+    fallbackValues.set(key, cached);
+  }
+  return cached;
 }
+
+const fallbackValues = new Map<string, I18nContextValue>();

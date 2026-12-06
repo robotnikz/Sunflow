@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Line, ComposedChart } from 'recharts';
+import { Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Line, ComposedChart } from 'recharts';
 import { CalendarDays, MapPin, Sliders, TrendingDown, TrendingUp, Info, RefreshCw, ArrowRight } from 'lucide-react';
 import type { AwattarComparisonResponse, SystemConfig, AwattarComparePeriod } from '../types';
 import { getAwattarComparison } from '../services/api';
@@ -110,7 +110,6 @@ const DynamicTariffComparison: React.FC<{ config: SystemConfig }> = ({ config })
   // Keep UI state stable across dashboard refreshes/re-renders
   useEffect(() => {
     saveLocal({ isOpen, period, from, to, country, surchargeCt, vatPercent });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, period, from, to, country, surchargeCt, vatPercent]);
 
   const apply = async () => {

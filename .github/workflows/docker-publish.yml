@@ -39,17 +39,43 @@ jobs:
       - name: Type Check (TypeScript)
         run: npm run typecheck
 
+      - name: Lint (ESLint)
+        run: npm run lint
+
       - name: Run Unit Tests
         run: npm run test:run
 
       - name: Build (Vite)
         run: npm run build
 
+  # JOB 1b: Browser tests (Playwright) against the dev server and mocked APIs
+  e2e:
+    name: E2E Tests (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        run: npm run test:e2e -- --trace off
+
   # JOB 2: Semantic Release
   # Only runs if tests pass AND we are on main branch (not PRs)
   release:
     name: Semantic Release
-    needs: test # WAITS FOR TESTS TO PASS
+    needs: [test, e2e] # WAITS FOR TESTS TO PASS
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

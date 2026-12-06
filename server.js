@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { pathToFileURL } from 'url';
+import { createAuth, createSameOriginGuard, SESSION_COOKIE } from './auth.js';
 
 const require = createRequire(import.meta.url);
 const sqlite3 = require('sqlite3').verbose();
@@ -168,7 +169,26 @@ if (fs.existsSync(DB_FILE)) {
 // --- SECURITY MIDDLEWARE ---
 // 1. Helmet: Sets various HTTP headers to secure the app
 app.use(helmet({
-    contentSecurityPolicy: false, // Disabled for simple dev/dashboard setup (inline scripts etc)
+    // The built app has no inline scripts. Styles: Recharts and index.html use inline styles.
+    // The browser fetches the weather from Open-Meteo directly.
+    contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", 'data:'],
+            fontSrc: ["'self'", 'data:'],
+            connectSrc: ["'self'", 'https://api.open-meteo.com'],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            formAction: ["'self'"],
+            frameAncestors: ["'none'"],
+            // No upgrade-insecure-requests: SunFlow is usually served over plain HTTP in the LAN.
+        },
+    },
+    // Plain-HTTP LAN deployments: HSTS would lock browsers out of http:// for a year.
+    strictTransportSecurity: false,
     crossOriginEmbedderPolicy: false,
 }));
 
@@ -209,28 +229,29 @@ const apiLimiter = rateLimit({
 });
 app.use('/api/', apiLimiter);
 
+// CSRF: only SunFlow's own origin (and configured CORS origins) may change data.
+const sameOriginAllowlist = new Set([
+    ...corsAllowlist,
+    ...(process.env.NODE_ENV !== 'production' ? devCorsAllowlist : []),
+]);
+app.use('/api/', createSameOriginGuard({ allowedOrigins: sameOriginAllowlist }));
+
 // 4. Compression (Gzip): Reduces JSON payload size significantly
 app.use(compression());
 
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 
-// Optional: protect write/admin routes via Bearer token.
-// If SUNFLOW_ADMIN_TOKEN is unset, everything remains open (backwards compatible).
+// Admin protection for every change (see auth.js): admin password session or
+// `Authorization: Bearer <SUNFLOW_ADMIN_TOKEN>`. SUNFLOW_AUTH_DISABLED=true turns it off.
+const auth = createAuth({ dataDir: DATA_DIR });
+
 const requireAdmin = (req, res, next) => {
-    const token = process.env.SUNFLOW_ADMIN_TOKEN;
-    if (!token) return next();
-
-    const auth = String(req.headers.authorization || '');
-    if (auth === `Bearer ${token}`) return next();
-    return res.status(401).json({ error: 'Unauthorized' });
+    if (auth.isAdminRequest(req)) return next();
+    const code = auth.isConfigured() ? 'AUTH_REQUIRED' : 'AUTH_SETUP_REQUIRED';
+    return res.status(401).json({ error: 'Unauthorized', code });
 };
 
-const isAdminRequest = (req) => {
-    const token = process.env.SUNFLOW_ADMIN_TOKEN;
-    if (!token) return true;
-    const auth = String(req.headers.authorization || '');
-    return auth === `Bearer ${token}`;
-};
+const isAdminRequest = (req) => auth.isAdminRequest(req);
 
 const sanitizeInverterHost = (host) => {
     if (!host || typeof host !== 'string') return null;
@@ -286,8 +307,6 @@ const canonicalizeDiscordWebhookUrl = (webhookUrl) => {
     return canonical.toString();
 };
 
-const isAllowedDiscordWebhook = (webhookUrl) => !!canonicalizeDiscordWebhookUrl(webhookUrl);
-
 const stripDangerousKeys = (value) => {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(stripDangerousKeys);
@@ -300,14 +319,15 @@ const stripDangerousKeys = (value) => {
     return out;
 };
 
+// Secrets are only sent to admins. Viewers get a placeholder, so the dashboard still knows
+// that a forecast key / webhook is configured (it shows the forecast and the checklist state).
+const SECRET_PLACEHOLDER = '********';
 const redactConfigForClient = (config) => {
-    const tokenSet = !!process.env.SUNFLOW_ADMIN_TOKEN;
-    const protectSecrets = process.env.SUNFLOW_PROTECT_SECRETS !== 'false';
-    if (!tokenSet || !protectSecrets) return config;
+    if (process.env.SUNFLOW_PROTECT_SECRETS === 'false') return config;
 
     const safe = stripDangerousKeys(config);
-    if (safe?.notifications?.discordWebhook) safe.notifications.discordWebhook = '';
-    if (safe?.solcastApiKey) safe.solcastApiKey = '';
+    if (safe?.notifications?.discordWebhook) safe.notifications.discordWebhook = SECRET_PLACEHOLDER;
+    if (safe?.solcastApiKey) safe.solcastApiKey = SECRET_PLACEHOLDER;
     return safe;
 };
 
@@ -621,7 +641,7 @@ const getTodaySunTimes = async (config) => {
         };
 
         return data;
-    } catch (e) {
+    } catch {
         return null;
     }
 };
@@ -648,18 +668,6 @@ const parseOpenMeteoLocalIsoToUtcMs = (isoString, utcOffsetSeconds = 0) => {
     // Convert to UTC by subtracting the offset.
     const utcMsAssumingUtc = Date.UTC(year, month - 1, day, hour, minute, second);
     return utcMsAssumingUtc - (Number(utcOffsetSeconds) * 1000);
-};
-
-const isNowBetweenSunriseAndSunset = (sunTimes, nowDate = new Date()) => {
-    if (!sunTimes?.sunriseIso || !sunTimes?.sunsetIso) return null;
-    const utcOffsetSeconds = Number.isFinite(Number(sunTimes?.utcOffsetSeconds)) ? Number(sunTimes.utcOffsetSeconds) : 0;
-
-    const sunriseMs = parseOpenMeteoLocalIsoToUtcMs(sunTimes.sunriseIso, utcOffsetSeconds);
-    const sunsetMs = parseOpenMeteoLocalIsoToUtcMs(sunTimes.sunsetIso, utcOffsetSeconds);
-    if (!Number.isFinite(sunriseMs) || !Number.isFinite(sunsetMs)) return null;
-
-    const nowMs = nowDate.getTime();
-    return nowMs >= sunriseMs && nowMs < sunsetMs;
 };
 
 // --- FRONIUS INVERTER CACHE (Throttling) ---
@@ -736,7 +744,7 @@ const fetchFroniusData = async (ip) => {
         };
         
         return powerFlowData;
-    } catch (error) {
+    } catch {
         return null;
     }
 };
@@ -842,7 +850,7 @@ const sendDiscordNotification = async (webhookUrl, title, description, color, fi
 
 // Helper function to check health status (Heavy query, run infrequently)
 const checkBatteryHealthNotification = (config, nominalCapacity) => {
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
         if (!config.notifications?.triggers?.batteryHealth) return resolve();
         if (Date.now() - notifyState.lastSohCheck < 24 * 60 * 60 * 1000) return resolve(); // Check once per 24h
 
@@ -1005,7 +1013,8 @@ if (!IS_TEST) {
 
 
 // Polling Job - 1 Minute Interval
-if (!IS_TEST) setInterval(async () => {
+// One poll: read the inverter, notify, log a row. Exported for tests.
+const pollInverterOnce = async () => {
     const config = getConfig();
     if (!config.inverterIp) return;
 
@@ -1014,12 +1023,12 @@ if (!IS_TEST) setInterval(async () => {
     const batteryTemp = Number.isFinite(Number(realtimeTemps?.battery)) ? Number(realtimeTemps.battery) : null;
     
     let p_pv = 0, p_load = 0, p_grid = 0, p_batt = 0, soc = 0, e_day = 0;
-    let statusCode = 0; // 0 = Offline
+    let statusCode; // 0 = Offline, 1 = OK, 2 = Error, 3 = Sleeping
 
     if (rawData && rawData.Body && rawData.Body.Data) {
         const apiCode = rawData.Head?.Status?.Code;
-        const site = rawData.Body.Data.Site;
-        const inverters = rawData.Body.Data.Inverters;
+        const site = rawData.Body.Data.Site || {};
+        const inverters = rawData.Body.Data.Inverters || {};
         const inverterKey = Object.keys(inverters)[0]; 
         const inverterData = inverters[inverterKey];
 
@@ -1258,6 +1267,16 @@ if (!IS_TEST) setInterval(async () => {
         if (err) console.error('Failed to finalize energy_log insert statement:', err.message);
     });
 
+};
+
+// A malformed inverter answer (e.g. during a firmware update) must not take the server down:
+// an exception in an async interval callback is an unhandled rejection, which ends the process.
+if (!IS_TEST) setInterval(async () => {
+    try {
+        await pollInverterOnce();
+    } catch (e) {
+        console.error('[Poll] Inverter poll failed:', e?.message || e);
+    }
 }, 60 * 1000); // 1 Minute
 
 // --- Version & Update Check Cache ---
@@ -1317,6 +1336,58 @@ const getVersionInfo = async () => {
 
 
 // --- API ---
+
+// --- Admin authentication ---
+const authActionLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: IS_TEST ? 1000 : 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many attempts. Please wait a few minutes.' },
+});
+
+const setSessionCookie = (req, res, token) => res.cookie(SESSION_COOKIE, token, auth.cookieOptions(req));
+
+app.get('/api/auth/status', (req, res) => {
+    res.json(auth.status(req));
+});
+
+app.post('/api/auth/setup', authActionLimiter, (req, res) => {
+    if (auth.isDisabled()) return res.status(400).json({ error: 'Authentication is disabled' });
+    try {
+        const token = auth.setup(req.body?.password);
+        setSessionCookie(req, res, token);
+        res.json(auth.status({ headers: { cookie: `${SESSION_COOKIE}=${token}` } }));
+    } catch (e) {
+        res.status(e.status || 500).json({ error: e.message });
+    }
+});
+
+app.post('/api/auth/login', authActionLimiter, (req, res) => {
+    if (auth.isDisabled()) return res.status(400).json({ error: 'Authentication is disabled' });
+    if (!auth.isConfigured()) return res.status(409).json({ error: 'No password set yet', code: 'AUTH_SETUP_REQUIRED' });
+    const token = auth.login(req.body?.password);
+    if (!token) return res.status(401).json({ error: 'Wrong password', code: 'AUTH_REQUIRED' });
+    setSessionCookie(req, res, token);
+    res.json(auth.status({ headers: { cookie: `${SESSION_COOKIE}=${token}` } }));
+});
+
+app.post('/api/auth/logout', (req, res) => {
+    auth.logout(req);
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.json({ success: true });
+});
+
+app.post('/api/auth/change-password', authActionLimiter, requireAdmin, (req, res) => {
+    if (auth.isDisabled()) return res.status(400).json({ error: 'Authentication is disabled' });
+    try {
+        const token = auth.changePassword(req.body?.currentPassword, req.body?.newPassword);
+        setSessionCookie(req, res, token);
+        res.json({ success: true });
+    } catch (e) {
+        res.status(e.status || 500).json({ error: e.message });
+    }
+});
 
 app.get('/api/config', (req, res) => {
     const config = getConfig();
@@ -1788,8 +1859,8 @@ app.get('/api/data', async (req, res) => {
     };
 
     if (rawData && rawData.Body && rawData.Body.Data) {
-        const site = rawData.Body.Data.Site;
-        const inverters = rawData.Body.Data.Inverters;
+        const site = rawData.Body.Data.Site || {};
+        const inverters = rawData.Body.Data.Inverters || {};
         const inverterKey = Object.keys(inverters)[0];
         
         responseData.power = {
@@ -2190,20 +2261,12 @@ app.get('/api/roi', (req, res) => {
                 let dbReturned = 0;
                 let totalDbSelfConsumedKwh = 0;
                 let totalDbExportedKwh = 0;
-                let totalDbDays = 0;
 
                 const ninetyDaysAgo = new Date();
                 ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
                 let recentDbExport = 0;
                 let recentDbSelfCons = 0;
                 let oldestInWindow = null;
-
-                if (rows.length > 0) {
-                     const firstTs = new Date(rows[0].timestamp);
-                     const lastTs = new Date(rows[rows.length-1].timestamp);
-                     totalDbDays = (lastTs.getTime() - firstTs.getTime()) / (1000 * 60 * 60 * 24);
-                     if (totalDbDays < 0.01) totalDbDays = 0.01;
-                }
 
                 rows.forEach((r, idx) => {
                     const tsDate = new Date(r.timestamp);
@@ -2469,7 +2532,6 @@ app.get('/api/history', (req, res) => {
     const startDate = req.query.start;
     const endDate = req.query.end;
     let queryTimeClause = "";
-    let groupBy = 1; 
 
     // Variable declaration for boundary checks
     let start, end;
@@ -2518,48 +2580,45 @@ app.get('/api/history', (req, res) => {
         };
 
         switch(range) {
-            case 'hour':
+            case 'hour': {
                 const startHour = new Date(now);
                 startHour.setHours(startHour.getHours() + offset);
                 startHour.setMinutes(0, 0, 0);
                 start = startHour;
                 end = new Date(startHour);
                 end.setHours(end.getHours() + 1);
-                groupBy = 1; 
                 break;
-            case 'day': 
+            }
+            case 'day': {
                 const startDay = new Date(now);
                 startDay.setDate(startDay.getDate() + offset);
                 startDay.setHours(0, 0, 0, 0);
                 start = startDay;
                 end = new Date(startDay);
                 end.setDate(end.getDate() + 1);
-                groupBy = 1; 
                 break;
-            case 'week': 
+            }
+            case 'week': {
                 const refDate = new Date(now);
                 refDate.setDate(refDate.getDate() + (offset * 7));
                 start = getStartOfWeek(refDate);
                 end = new Date(start);
                 end.setDate(end.getDate() + 7);
-                groupBy = 5; 
                 break;
+            }
             case 'month': 
                 start = new Date(now.getFullYear(), now.getMonth() + offset, 1, 0, 0, 0);
                 end = new Date(now.getFullYear(), now.getMonth() + offset + 1, 1, 0, 0, 0);
-                groupBy = 30; 
                 break;
             case 'year': 
                 start = new Date(now.getFullYear() + offset, 0, 1, 0, 0, 0);
                 end = new Date(now.getFullYear() + offset + 1, 0, 1, 0, 0, 0); 
-                groupBy = 1440; 
                 break;
             default: 
                 start = new Date(now);
                 start.setHours(0, 0, 0, 0);
                 end = new Date(start);
                 end.setDate(end.getDate() + 1);
-                groupBy = 1;
         }
     }
 
@@ -2705,7 +2764,7 @@ app.get('/api/history', (req, res) => {
                     // Strict boundary check to avoid "leaking" next year/month points into chart
                     if (rowMs < startMs || rowMs >= endMs) return;
 
-                    let key = "";
+                    let key;
                     if (range === 'year') {
                          key = `${rowDate.getFullYear()}-${String(rowDate.getMonth() + 1).padStart(2, '0')}-01 00:00:00`;
                     } else {
@@ -3166,7 +3225,7 @@ app.post('/api/preview-csv', requireAdmin, upload.single('file'), (req, res) => 
     let fileContent;
     try {
         fileContent = fs.readFileSync(filePath, 'utf8');
-    } catch (e) {
+    } catch {
         try { fs.unlinkSync(filePath); } catch { /* ignore */ }
         return res.status(400).json({ error: 'Failed to read uploaded file' });
     }
@@ -3275,4 +3334,11 @@ if (!IS_TEST && IS_MAIN) {
     process.on('SIGTERM', () => shutdown(true));
 }
 
-export { app, shutdown };
+// Last line of defence: log instead of crashing on a stray promise rejection.
+if (!IS_TEST) {
+    process.on('unhandledRejection', (reason) => {
+        console.error('[Process] Unhandled promise rejection:', reason?.message || reason);
+    });
+}
+
+export { app, shutdown, pollInverterOnce };

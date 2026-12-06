@@ -5,6 +5,7 @@ import { X, Save, Plus, Trash2, Calendar, DollarSign, Euro, PoundSterling, MapPi
 import { getTariffs, addTariff, deleteTariff, getExpenses, addExpense, deleteExpense, getConfig } from '../services/api';
 import { ICON_MAP } from './SmartRecommendations';
 import CsvImporter from './CsvImporter';
+import AccountSettings from './AccountSettings';
 import { useToast } from './Toaster';
 import { useI18n } from '../services/i18n';
 import {
@@ -19,11 +20,14 @@ import {
 interface SettingsModalProps {
   currentConfig: SystemConfig;
   onSave: (config: SystemConfig) => void;
+  /** Admin login is active: show the "Admin access" block (change password, sign out). */
+  authEnabled?: boolean;
+  onSignedOut?: () => void;
   onClose: () => void;
     initialTab?: 'general' | 'notifications' | 'tariffs' | 'expenses' | 'appliances' | 'history' | 'import';
 }
 
-const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, onClose, initialTab }) => {
+const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, onClose, initialTab, authEnabled, onSignedOut }) => {
     const { push } = useToast();
     const { t, locale } = useI18n();
 
@@ -486,7 +490,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, on
           });
           if(res.ok) push({ type: 'success', title: t('Sent'), message: t('Test notification sent. Check your Discord channel.') });
           else throw new Error("Failed");
-      } catch(e) {
+      } catch {
           push({ type: 'error', title: t('Send failed'), message: t('Failed to send test notification. Check the URL and server logs.') });
       }
   };
@@ -529,71 +533,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, on
       }
   };
 
-  const getCurrencyIcon = (size: number) => {
-      switch(formData.currency) {
-          case 'EUR': return <Euro size={size} />;
-          case 'GBP': return <PoundSterling size={size} />;
-          default: return <DollarSign size={size} />;
-      }
-  };
 
   // Auto-Calculate History Estimation
-  const handleEstimateFinancials = () => {
-    const vals = formData.initialValues;
-    if (!vals) {
-    push({ type: 'error', title: t('Missing values'), message: t('Please ensure the values below are entered correctly.') });
-        return;
-    }
-
-    // Attempt to find the tariff valid at System Start Date
-    const systemStart = formData.systemStartDate || new Date().toISOString().split('T')[0];
-    let tariffToUse = tariffs.length > 0 ? tariffs[tariffs.length - 1] : { validFrom: 'Default', costPerKwh: 0.30, feedInTariff: 0.08 };
-    
-    // Sort tariffs by date ASC and pick the one valid at start date
-    const sortedTariffs = [...tariffs].sort((a,b) => a.validFrom.localeCompare(b.validFrom));
-    for (const t of sortedTariffs) {
-        if (t.validFrom <= systemStart) {
-            tariffToUse = t;
-        }
-    }
-    
-    // Parse values in case they are strings in local state
-    const totalProd = Number(vals.production || 0);
-    const totalExport = Number(vals.export || 0);
-    
-    if (totalProd === 0 && totalExport === 0) {
-        push({
-            type: 'warning',
-            title: t('Not enough data'),
-            message: t('Enter at least Production and Export values from your inverter history.'),
-        });
-        return;
-    }
-
-    // Self Consumption = Production - Export
-    const selfConsumed = Math.max(0, totalProd - totalExport);
-    
-    const saved = selfConsumed * tariffToUse.costPerKwh;
-    const earned = totalExport * tariffToUse.feedInTariff;
-    
-    const total = saved + earned;
-    const sym = getCurrencySymbol();
-
-    push({
-        type: 'info',
-        title: t('Legacy estimate ready'),
-        message: t('Estimated legacy return:') + ` ${sym}${total.toFixed(2)}.`,
-        action: {
-            label: t('Apply'),
-            onClick: () => {
-                setFormData(prev => ({
-                    ...prev,
-                    initialValues: { ...(prev.initialValues || vals), financialReturn: parseFloat(total.toFixed(2)) }
-                }));
-            }
-        }
-    });
-  };
 
 
     const handleAddTariff = async (e: React.FormEvent) => {
@@ -635,7 +576,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, on
                                         await deleteTariff(id);
                                         loadData();
                     push({ type: 'success', title: t('Deleted'), message: t('Price entry removed.') });
-                                } catch (e: any) {
+                                } catch {
                     push({ type: 'error', title: t('Delete failed'), message: t('You must keep at least one price entry.') });
                                 }
                         },
@@ -1041,6 +982,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, on
                                 <button type="submit" className="flex items-center gap-2 px-6 py-2 bg-yellow-500 text-slate-900 font-bold rounded-lg hover:bg-yellow-400 transition"><Save size={18} /> {t('Save Settings')}</button>
               </div>
                         </form>
+                        {authEnabled && onSignedOut && (
+                            <div className="mt-8">
+                                <AccountSettings onSignedOut={onSignedOut} />
+                            </div>
+                        )}
                     </div>
 
           {/* ... Notifications ... */}

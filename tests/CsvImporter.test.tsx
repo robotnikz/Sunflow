@@ -4,7 +4,6 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import CsvImporter from '../components/CsvImporter';
 import * as api from '../services/api';
 import React from 'react';
-import Papa from 'papaparse';
 
 vi.mock('../services/api');
 

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import request from 'supertest';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const require = createRequire(import.meta.url);
 const sqlite3 = require('sqlite3').verbose();
@@ -84,7 +84,6 @@ const loadServer = async (env: Record<string, string | undefined>) => {
   });
 
   vi.resetModules();
-  // @ts-ignore importing JS module without types
   const mod = (await import('../server.js')) as unknown as ServerModule;
 
   return {

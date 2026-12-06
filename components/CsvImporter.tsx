@@ -47,6 +47,8 @@ const CsvImporter: React.FC<CsvImporterProps> = ({ onSuccess }) => {
         if(Object.values(mapping).some(v => v !== '')) {
              generatePivotPreview();
         }
+    // generatePivotPreview is recreated on every render and sets state; listing it would re-run this effect forever.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [mapping, isPivoted, file]);
 
     const generatePivotPreview = () => {
@@ -74,7 +76,7 @@ const CsvImporter: React.FC<CsvImporterProps> = ({ onSuccess }) => {
                     return parseFloat(cleanVal) || 0;
                 };
 
-                let newPreview: any[] = [];
+                let newPreview: any[];
                 const totals = {
                     solarProduction: 0,
                     homeConsumption: 0,
@@ -272,7 +274,6 @@ const CsvImporter: React.FC<CsvImporterProps> = ({ onSuccess }) => {
                 setStep(2);
                 
                 // Auto-Guess Mapping
-                const headers = prev.headers.map(h => h.toLowerCase());
                 const newMap = { ...mapping };
                 
                 prev.headers.forEach(h => {

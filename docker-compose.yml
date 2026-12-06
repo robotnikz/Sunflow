@@ -18,4 +18,9 @@ services:
 
     environment:
       - TZ=Europe/Berlin
+      # Settings are protected by an admin password you set on first use (since 2.0).
+      # Optional: token for scripts (Authorization: Bearer <token>)
+      # - SUNFLOW_ADMIN_TOKEN=change-me-long-random
+      # Optional: turn the login off, e.g. when a reverse proxy already authenticates
+      # - SUNFLOW_AUTH_DISABLED=true
 

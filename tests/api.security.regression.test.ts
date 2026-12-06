@@ -47,7 +47,6 @@ describe('Backend API (security regressions)', () => {
     process.env.DATA_DIR = dataDir;
 
     vi.resetModules();
-    // @ts-ignore importing JS module without types for this dynamic import
     const mod = (await import('../server.js')) as unknown as {
       app: any;
       shutdown: (exitProcess?: boolean) => void | Promise<void>;

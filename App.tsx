@@ -1,12 +1,13 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Settings, RefreshCw, AlertCircle, Sun, Battery, Zap, Home, Download, Moon } from 'lucide-react';
+import { Settings, RefreshCw, AlertCircle, Sun, Download, Moon } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import SettingsModal from './components/SettingsModal';
+import AuthDialog from './components/AuthDialog';
 import { useToast } from './components/Toaster';
 import { useI18n } from './services/i18n';
 import { InverterData, SystemConfig, SystemInfo } from './types';
-import { getRealtimeData, getConfig, saveConfig, getSystemInfo } from './services/api';
+import { getRealtimeData, getConfig, saveConfig, getSystemInfo, getAuthStatus, AuthRequiredError } from './services/api';
 import { addThemeListener, getThemeMode, resolveTheme, setThemeMode, type ThemeMode } from './services/uiPreferences';
 
 const App: React.FC = () => {
@@ -22,6 +23,11 @@ const App: React.FC = () => {
     'general' | 'notifications' | 'tariffs' | 'expenses' | 'appliances' | 'history' | 'import' | undefined
   >(undefined);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+
+  type SettingsTab = 'general' | 'notifications' | 'tariffs' | 'expenses' | 'appliances' | 'history' | 'import';
+  // Admin login: settings open only for a logged-in admin (or when auth is disabled on the server).
+  const [authPrompt, setAuthPrompt] = useState<{ mode: 'setup' | 'login'; tab?: SettingsTab } | null>(null);
+  const [authEnabled, setAuthEnabled] = useState(false);
 
   const [themeMode, setThemeModeState] = useState<ThemeMode>(() => getThemeMode());
   
@@ -55,7 +61,7 @@ const App: React.FC = () => {
         const cfg = await getConfig();
         setConfig(cfg);
         if (!cfg.inverterIp) {
-          setIsSettingsOpen(true);
+          openSettings('general');
         }
       } catch (e) {
         console.error("Failed to load config", e);
@@ -74,6 +80,8 @@ const App: React.FC = () => {
 
     loadConfig();
     loadSystemInfo();
+  // Runs once on start; openSettings only matters when no inverter is configured yet.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Polling Interval
@@ -115,13 +123,49 @@ const App: React.FC = () => {
       setRefreshTrigger(prev => prev + 1);
     } catch (e) {
       console.error(e);
+      if (e instanceof AuthRequiredError) {
+        push({ type: 'error', title: t('Please log in again'), message: t('Your login has expired. Log in and save again.') });
+        setAuthPrompt({ mode: e.setupRequired ? 'setup' : 'login' });
+        return;
+      }
       push({ type: 'error', title: t('Save failed'), message: t('Failed to save settings. Please try again.') });
     }
   };
 
-  const openSettings = (tab?: 'general' | 'notifications' | 'tariffs' | 'expenses' | 'appliances' | 'history' | 'import') => {
+  // Admins get the full config (secrets included); the dashboard itself only has the redacted one.
+  const showSettings = useCallback(async (tab?: SettingsTab) => {
+    try {
+      setConfig(await getConfig());
+    } catch (e) {
+      console.error('Failed to reload config', e);
+    }
     setSettingsInitialTab(tab);
     setIsSettingsOpen(true);
+  }, []);
+
+  const openSettings = useCallback(async (tab?: SettingsTab) => {
+    try {
+      const status = await getAuthStatus();
+      setAuthEnabled(status.enabled);
+      if (status.authenticated) {
+        await showSettings(tab);
+        return;
+      }
+      setAuthPrompt({ mode: status.configured ? 'login' : 'setup', tab });
+    } catch (e) {
+      console.error('Failed to read login status', e);
+      push({ type: 'error', title: t('Settings unavailable'), message: t('Could not reach the SunFlow server.') });
+    }
+  }, [push, showSettings, t]);
+
+  const handleSignedOut = async () => {
+    setIsSettingsOpen(false);
+    try {
+      setConfig(await getConfig());
+    } catch {
+      // keep the current view
+    }
+    push({ type: 'success', title: t('Signed out'), message: t('Settings are locked again.') });
   };
 
   return (
@@ -130,15 +174,15 @@ const App: React.FC = () => {
       <header className="sticky top-0 z-50 bg-slate-900/80 backdrop-blur-md border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-16">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="bg-yellow-500 p-2 rounded-lg text-slate-900">
                 <Sun size={24} strokeWidth={2.5} />
               </div>
               <div>
                 <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
-                    SunFlow <span className="text-slate-500 font-normal">Gen24</span>
+                    SunFlow <span className="hidden sm:inline text-slate-500 font-normal">Gen24</span>
                     {systemInfo && (
-                         <span className="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700">v{systemInfo.version}</span>
+                         <span className="hidden min-[360px]:inline text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700">v{systemInfo.version}</span>
                     )}
                 </h1>
                 <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -160,7 +204,7 @@ const App: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1 sm:gap-4">
               <div className="hidden md:flex flex-col items-end text-xs text-slate-400">
                 <span>{t('Last Updated')}</span>
                 <span className="text-slate-300">{lastUpdated.toLocaleTimeString()}</span>
@@ -256,6 +300,21 @@ const App: React.FC = () => {
           onSave={handleSaveConfig} 
           onClose={() => setIsSettingsOpen(false)} 
           initialTab={settingsInitialTab}
+          authEnabled={authEnabled}
+          onSignedOut={handleSignedOut}
+        />
+      )}
+
+      {authPrompt && (
+        <AuthDialog
+          mode={authPrompt.mode}
+          onCancel={() => setAuthPrompt(null)}
+          onSuccess={async () => {
+            const tab = authPrompt.tab;
+            setAuthPrompt(null);
+            setAuthEnabled(true);
+            if (!isSettingsOpen) await showSettings(tab);
+          }}
         />
       )}
     </div>

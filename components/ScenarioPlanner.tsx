@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Settings2, Calculator, ArrowRight, TrendingUp, Zap, Battery, Info, PiggyBank, Coins, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Calculator, ArrowRight, TrendingUp, Zap, Battery, Info, PiggyBank, Coins, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { SimulationDataPoint, SystemConfig, Tariff } from '../types';
 import { getSimulationData, getTariffs } from '../services/api';
 import { useI18n } from '../services/i18n';
@@ -43,6 +43,189 @@ const getWindowBounds = (window: SimulationWindow): { startMs: number; endMs: nu
     start.setDate(start.getDate() - expectedDays);
 
     return { startMs: start.getTime(), endMs: end.getTime(), expectedDays };
+};
+
+// The Simulation Core
+type ScenarioSimResult = {
+    totalLoadWh: number;
+    totalPvWh: number;
+    importedWh: number;
+    exportedWh: number;
+    curtailedWh: number;
+    autonomyPct: number;
+    endSocWh: number;
+};
+
+type BatteryModelParams = {
+    initialSocWh: number;
+    chargeEff: number;
+    dischargeEff: number;
+    maxChargeWhPerHour: number; // Wh/h (numerically equivalent to W avg over the hour)
+    maxDischargeWhPerHour: number;
+    maxExportWhPerHour?: number; // Optional export cap (Wh/h or W avg over the hour)
+};
+
+// Pure simulation helpers (no component state); kept at module scope so hooks can rely on them.
+const simulate = (dataPoints: SimulationDataPoint[], pvPercent: number, batteryCapacityWh: number, model: BatteryModelParams): ScenarioSimResult => {
+    let currentSocWh = Math.max(0, Math.min(batteryCapacityWh, model.initialSocWh));
+    let totalLoadWh = 0;
+    let totalPvWh = 0;
+    let importedWh = 0;
+    let exportedWh = 0;
+    let curtailedWh = 0;
+
+    // Conservative fallback when we cannot infer real power limits from measured battery flows.
+    // If the model uses non-finite limits (Infinity), assume ~0.5C but cap at a typical
+    // residential charge/discharge inverter power (≈5kW). This avoids over-promising
+    // benefits for very large (simulated) batteries.
+    const defaultMaxWhPerHour = Math.max(0, Math.min(batteryCapacityWh * 0.5, 5000));
+    const maxChargeWhPerHour = Number.isFinite(model.maxChargeWhPerHour) ? Math.max(0, model.maxChargeWhPerHour) : defaultMaxWhPerHour;
+    const maxDischargeWhPerHour = Number.isFinite(model.maxDischargeWhPerHour) ? Math.max(0, model.maxDischargeWhPerHour) : defaultMaxWhPerHour;
+
+    dataPoints.forEach(point => {
+        const loadWh = point.l;
+        const pvWh = point.p * (1 + (pvPercent / 100));
+
+        totalLoadWh += loadWh;
+        totalPvWh += pvWh;
+
+        const net = pvWh - loadWh;
+        if (net > 0) {
+            const space = batteryCapacityWh - currentSocWh;
+            const chargeInput = Math.min(
+                net,
+                maxChargeWhPerHour,
+                model.chargeEff > 0 ? (space / model.chargeEff) : 0
+            );
+            const stored = chargeInput * model.chargeEff;
+            currentSocWh += stored;
+            const remainingExport = net - chargeInput;
+            const exportCap = (model.maxExportWhPerHour !== null && model.maxExportWhPerHour !== undefined && Number.isFinite(model.maxExportWhPerHour))
+                ? Math.max(0, Number(model.maxExportWhPerHour))
+                : Infinity;
+            const exported = Math.min(remainingExport, exportCap);
+            exportedWh += exported;
+            curtailedWh += Math.max(0, remainingExport - exported);
+        } else {
+            const deficit = Math.abs(net);
+
+            // Battery can only deliver up to (stored * dischargeEff) to the load.
+            const availableOut = currentSocWh * model.dischargeEff;
+            const dischargeOut = Math.min(
+                deficit,
+                maxDischargeWhPerHour,
+                availableOut
+            );
+            const drawnFromBattery = model.dischargeEff > 0 ? (dischargeOut / model.dischargeEff) : 0;
+            currentSocWh -= drawnFromBattery;
+            importedWh += (deficit - dischargeOut);
+        }
+    });
+
+    const autonomyPct = totalLoadWh > 0 ? 100 * (1 - (importedWh / totalLoadWh)) : 0;
+    return { totalLoadWh, totalPvWh, importedWh, exportedWh, curtailedWh, autonomyPct, endSocWh: currentSocWh };
+};
+
+const percentile = (values: number[], p: number): number | null => {
+    if (values.length === 0) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((p / 100) * (sorted.length - 1))));
+    return sorted[idx];
+};
+
+const inferBatteryModel = (dataPoints: SimulationDataPoint[]) => {
+    const charge = dataPoints
+        .map(d => d.bc)
+        .filter((v): v is number => v !== null && v !== undefined)
+        .filter(v => v > 0);
+    const discharge = dataPoints
+        .map(d => d.bd)
+        .filter((v): v is number => v !== null && v !== undefined)
+        .filter(v => v > 0);
+
+    // Only infer when we have a meaningful amount of measured data.
+    const hasMeasured = (charge.length + discharge.length) >= 24;
+
+    const sumCharge = charge.reduce((a, b) => a + b, 0);
+    const sumDischarge = discharge.reduce((a, b) => a + b, 0);
+    const rteRaw = (sumCharge > 0 && sumDischarge > 0) ? (sumDischarge / sumCharge) : null;
+    const rte = rteRaw === null ? null : Math.max(0.6, Math.min(1.0, rteRaw));
+    const eta = rte === null ? 1 : Math.sqrt(rte);
+
+    const maxCharge = percentile(charge, 95);
+    const maxDischarge = percentile(discharge, 95);
+
+    // Conservative defaults if we cannot infer from measured flows.
+    // Typical round-trip efficiency is ~0.88..0.93. We use ~0.92 (0.96^2).
+    const defaultEta = 0.96;
+
+    return {
+        hasMeasured,
+        chargeEff: hasMeasured ? eta : defaultEta,
+        dischargeEff: hasMeasured ? eta : defaultEta,
+        maxChargeWhPerHour: (hasMeasured && maxCharge !== null) ? Math.max(0, maxCharge) : Infinity,
+        maxDischargeWhPerHour: (hasMeasured && maxDischarge !== null) ? Math.max(0, maxDischarge) : Infinity,
+    };
+};
+
+const inferExportCapWhPerHour = (dataPoints: SimulationDataPoint[]) => {
+    const exports = dataPoints
+        .map(d => d.ge)
+        .filter((v): v is number => v !== null && v !== undefined)
+        .filter(v => v > 0);
+
+    // Only infer when we have a meaningful amount of measured export data.
+    if (exports.length < 24) return null as number | null;
+
+    const p95 = percentile(exports, 95);
+    if (p95 === null) return null;
+    // Round to a stable value to avoid flickering in the UI.
+    const rounded = Math.round(p95 / 50) * 50;
+    return rounded > 0 ? rounded : null;
+};
+
+const estimateCyclicInitialSocWh = (
+    dataPoints: SimulationDataPoint[],
+    pvPercent: number,
+    batteryCapacityWh: number,
+    baseModel: Omit<BatteryModelParams, 'initialSocWh'>
+) => {
+    // If we don't have measured SoC, assume the dataset is representative and find a
+    // stable (cyclic) initial SoC by iterating startSoC := endSoC.
+    let guess = 0;
+    for (let i = 0; i < 10; i += 1) {
+        const res = simulate(dataPoints, pvPercent, batteryCapacityWh, { ...baseModel, initialSocWh: guess });
+        const next = res.endSocWh;
+        if (Math.abs(next - guess) < 1) {
+            guess = next;
+            break;
+        }
+        guess = next;
+    }
+    return Math.max(0, Math.min(batteryCapacityWh, guess));
+};
+
+const measuredBaseFromData = (dataPoints: SimulationDataPoint[]): ScenarioSimResult | null => {
+    // If grid import/export is available, we can compute the baseline exactly from history.
+    // This avoids assuming an “optimal” battery dispatch for the real system.
+    const hasGi = dataPoints.some(d => d.gi !== null && d.gi !== undefined);
+    const hasGe = dataPoints.some(d => d.ge !== null && d.ge !== undefined);
+    if (!hasGi && !hasGe) return null;
+
+    let totalLoadWh = 0;
+    let totalPvWh = 0;
+    let importedWh = 0;
+    let exportedWh = 0;
+
+    dataPoints.forEach(point => {
+        totalLoadWh += point.l;
+        totalPvWh += point.p;
+        if (point.gi !== null && point.gi !== undefined) importedWh += Number(point.gi);
+        if (point.ge !== null && point.ge !== undefined) exportedWh += Number(point.ge);
+    });
+
+    const autonomyPct = totalLoadWh > 0 ? 100 * (1 - (importedWh / totalLoadWh)) : 0;
+    return { totalLoadWh, totalPvWh, importedWh, exportedWh, curtailedWh: 0, autonomyPct, endSocWh: 0 };
 };
 
 const ScenarioPlanner: React.FC<ScenarioPlannerProps> = ({ config }) => {
@@ -164,7 +347,7 @@ const ScenarioPlanner: React.FC<ScenarioPlannerProps> = ({ config }) => {
                 setData([]);
             })
             .finally(() => setLoading(false));
-    }, [isOpen]);
+    }, [isOpen, t]);
 
     // Helper to get active tariff
     const activeTariff = useMemo(() => {
@@ -176,192 +359,10 @@ const ScenarioPlanner: React.FC<ScenarioPlannerProps> = ({ config }) => {
         return active;
     }, [tariffs]);
 
-    // The Simulation Core
-    type ScenarioSimResult = {
-        totalLoadWh: number;
-        totalPvWh: number;
-        importedWh: number;
-        exportedWh: number;
-        curtailedWh: number;
-        autonomyPct: number;
-        endSocWh: number;
-    };
-
-    type BatteryModelParams = {
-        initialSocWh: number;
-        chargeEff: number;
-        dischargeEff: number;
-        maxChargeWhPerHour: number; // Wh/h (numerically equivalent to W avg over the hour)
-        maxDischargeWhPerHour: number;
-        maxExportWhPerHour?: number; // Optional export cap (Wh/h or W avg over the hour)
-    };
-
     const toPositiveFinite = (value: unknown): number | null => {
         const n = typeof value === 'number' ? value : Number(value);
         if (!Number.isFinite(n)) return null;
         return n > 0 ? n : null;
-    };
-
-    const simulate = (dataPoints: SimulationDataPoint[], pvPercent: number, batteryCapacityWh: number, model: BatteryModelParams): ScenarioSimResult => {
-        let currentSocWh = Math.max(0, Math.min(batteryCapacityWh, model.initialSocWh));
-        let totalLoadWh = 0;
-        let totalPvWh = 0;
-        let importedWh = 0;
-        let exportedWh = 0;
-        let curtailedWh = 0;
-
-        // Conservative fallback when we cannot infer real power limits from measured battery flows.
-        // If the model uses non-finite limits (Infinity), assume ~0.5C but cap at a typical
-        // residential charge/discharge inverter power (≈5kW). This avoids over-promising
-        // benefits for very large (simulated) batteries.
-        const defaultMaxWhPerHour = Math.max(0, Math.min(batteryCapacityWh * 0.5, 5000));
-        const maxChargeWhPerHour = Number.isFinite(model.maxChargeWhPerHour) ? Math.max(0, model.maxChargeWhPerHour) : defaultMaxWhPerHour;
-        const maxDischargeWhPerHour = Number.isFinite(model.maxDischargeWhPerHour) ? Math.max(0, model.maxDischargeWhPerHour) : defaultMaxWhPerHour;
-
-        dataPoints.forEach(point => {
-            const loadWh = point.l;
-            const pvWh = point.p * (1 + (pvPercent / 100));
-
-            totalLoadWh += loadWh;
-            totalPvWh += pvWh;
-
-            const net = pvWh - loadWh;
-            if (net > 0) {
-                const space = batteryCapacityWh - currentSocWh;
-                const chargeInput = Math.min(
-                    net,
-                    maxChargeWhPerHour,
-                    model.chargeEff > 0 ? (space / model.chargeEff) : 0
-                );
-                const stored = chargeInput * model.chargeEff;
-                currentSocWh += stored;
-                const remainingExport = net - chargeInput;
-                const exportCap = (model.maxExportWhPerHour !== null && model.maxExportWhPerHour !== undefined && Number.isFinite(model.maxExportWhPerHour))
-                    ? Math.max(0, Number(model.maxExportWhPerHour))
-                    : Infinity;
-                const exported = Math.min(remainingExport, exportCap);
-                exportedWh += exported;
-                curtailedWh += Math.max(0, remainingExport - exported);
-            } else {
-                const deficit = Math.abs(net);
-
-                // Battery can only deliver up to (stored * dischargeEff) to the load.
-                const availableOut = currentSocWh * model.dischargeEff;
-                const dischargeOut = Math.min(
-                    deficit,
-                    maxDischargeWhPerHour,
-                    availableOut
-                );
-                const drawnFromBattery = model.dischargeEff > 0 ? (dischargeOut / model.dischargeEff) : 0;
-                currentSocWh -= drawnFromBattery;
-                importedWh += (deficit - dischargeOut);
-            }
-        });
-
-        const autonomyPct = totalLoadWh > 0 ? 100 * (1 - (importedWh / totalLoadWh)) : 0;
-        return { totalLoadWh, totalPvWh, importedWh, exportedWh, curtailedWh, autonomyPct, endSocWh: currentSocWh };
-    };
-
-    const percentile = (values: number[], p: number): number | null => {
-        if (values.length === 0) return null;
-        const sorted = [...values].sort((a, b) => a - b);
-        const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((p / 100) * (sorted.length - 1))));
-        return sorted[idx];
-    };
-
-    const inferBatteryModel = (dataPoints: SimulationDataPoint[]) => {
-        const charge = dataPoints
-            .map(d => d.bc)
-            .filter((v): v is number => v !== null && v !== undefined)
-            .filter(v => v > 0);
-        const discharge = dataPoints
-            .map(d => d.bd)
-            .filter((v): v is number => v !== null && v !== undefined)
-            .filter(v => v > 0);
-
-        // Only infer when we have a meaningful amount of measured data.
-        const hasMeasured = (charge.length + discharge.length) >= 24;
-
-        const sumCharge = charge.reduce((a, b) => a + b, 0);
-        const sumDischarge = discharge.reduce((a, b) => a + b, 0);
-        const rteRaw = (sumCharge > 0 && sumDischarge > 0) ? (sumDischarge / sumCharge) : null;
-        const rte = rteRaw === null ? null : Math.max(0.6, Math.min(1.0, rteRaw));
-        const eta = rte === null ? 1 : Math.sqrt(rte);
-
-        const maxCharge = percentile(charge, 95);
-        const maxDischarge = percentile(discharge, 95);
-
-        // Conservative defaults if we cannot infer from measured flows.
-        // Typical round-trip efficiency is ~0.88..0.93. We use ~0.92 (0.96^2).
-        const defaultEta = 0.96;
-
-        return {
-            hasMeasured,
-            chargeEff: hasMeasured ? eta : defaultEta,
-            dischargeEff: hasMeasured ? eta : defaultEta,
-            maxChargeWhPerHour: (hasMeasured && maxCharge !== null) ? Math.max(0, maxCharge) : Infinity,
-            maxDischargeWhPerHour: (hasMeasured && maxDischarge !== null) ? Math.max(0, maxDischarge) : Infinity,
-        };
-    };
-
-    const inferExportCapWhPerHour = (dataPoints: SimulationDataPoint[]) => {
-        const exports = dataPoints
-            .map(d => d.ge)
-            .filter((v): v is number => v !== null && v !== undefined)
-            .filter(v => v > 0);
-
-        // Only infer when we have a meaningful amount of measured export data.
-        if (exports.length < 24) return null as number | null;
-
-        const p95 = percentile(exports, 95);
-        if (p95 === null) return null;
-        // Round to a stable value to avoid flickering in the UI.
-        const rounded = Math.round(p95 / 50) * 50;
-        return rounded > 0 ? rounded : null;
-    };
-
-    const estimateCyclicInitialSocWh = (
-        dataPoints: SimulationDataPoint[],
-        pvPercent: number,
-        batteryCapacityWh: number,
-        baseModel: Omit<BatteryModelParams, 'initialSocWh'>
-    ) => {
-        // If we don't have measured SoC, assume the dataset is representative and find a
-        // stable (cyclic) initial SoC by iterating startSoC := endSoC.
-        let guess = 0;
-        for (let i = 0; i < 10; i += 1) {
-            const res = simulate(dataPoints, pvPercent, batteryCapacityWh, { ...baseModel, initialSocWh: guess });
-            const next = res.endSocWh;
-            if (Math.abs(next - guess) < 1) {
-                guess = next;
-                break;
-            }
-            guess = next;
-        }
-        return Math.max(0, Math.min(batteryCapacityWh, guess));
-    };
-
-    const measuredBaseFromData = (dataPoints: SimulationDataPoint[]): ScenarioSimResult | null => {
-        // If grid import/export is available, we can compute the baseline exactly from history.
-        // This avoids assuming an “optimal” battery dispatch for the real system.
-        const hasGi = dataPoints.some(d => d.gi !== null && d.gi !== undefined);
-        const hasGe = dataPoints.some(d => d.ge !== null && d.ge !== undefined);
-        if (!hasGi && !hasGe) return null;
-
-        let totalLoadWh = 0;
-        let totalPvWh = 0;
-        let importedWh = 0;
-        let exportedWh = 0;
-
-        dataPoints.forEach(point => {
-            totalLoadWh += point.l;
-            totalPvWh += point.p;
-            if (point.gi !== null && point.gi !== undefined) importedWh += Number(point.gi);
-            if (point.ge !== null && point.ge !== undefined) exportedWh += Number(point.ge);
-        });
-
-        const autonomyPct = totalLoadWh > 0 ? 100 * (1 - (importedWh / totalLoadWh)) : 0;
-        return { totalLoadWh, totalPvWh, importedWh, exportedWh, curtailedWh: 0, autonomyPct, endSocWh: 0 };
     };
 
     const simulations = useMemo(() => {
@@ -638,7 +639,7 @@ const ScenarioPlanner: React.FC<ScenarioPlannerProps> = ({ config }) => {
         })[0];
 
         return { recommended, bestYearly, thresholds: { minYearlyBenefit: MIN_YEARLY_BENEFIT, maxRoiYears: maxReasonableRoiYears, focus: upgradeFocus as UpgradeFocus } };
-    }, [filteredHourlyData, financials, dataCoverage.days, activeTariff, config.batteryCapacity, costPerKwp, upgradeFocus, roiHorizonYears]);
+    }, [filteredHourlyData, financials, dataCoverage.days, activeTariff, config.batteryCapacity, config.exportCap?.mode, config.exportCap?.fixedW, costPerKwp, upgradeFocus, roiHorizonYears]);
 
     // Auto-recommend battery size (0..30 kWh) for the currently selected PV slider.
     const batteryRecommendation = useMemo(() => {
@@ -816,7 +817,7 @@ const ScenarioPlanner: React.FC<ScenarioPlannerProps> = ({ config }) => {
         })[0];
 
         return { recommended, bestYearly: bestYearlyAny, thresholds: { minYearlyBenefit: MIN_YEARLY_BENEFIT, maxRoiYears: MAX_REASONABLE_ROI_YEARS, focus } };
-    }, [filteredHourlyData, financials, dataCoverage.days, activeTariff, config.batteryCapacity, addedPvPercent, costPerKwp, costPerKwhBat, upgradeFocus, roiHorizonYears, pvRecommendation]);
+    }, [filteredHourlyData, financials, dataCoverage.days, activeTariff, config.batteryCapacity, config.exportCap?.mode, config.exportCap?.fixedW, addedPvPercent, costPerKwp, costPerKwhBat, upgradeFocus, roiHorizonYears, pvRecommendation]);
 
     const dataBasis = useMemo(() => {
         if (!filteredHourlyData) return null;
@@ -1019,7 +1020,7 @@ const ScenarioPlanner: React.FC<ScenarioPlannerProps> = ({ config }) => {
         }
 
         return warnings;
-    }, [financials, addedPvPercent, addedBatteryKwh, config.batteryCapacity, dataCoverage.days, simulationWindow, windowBounds.expectedDays, loadProfileInsight, dataBasis, t]);
+    }, [financials, addedPvPercent, addedBatteryKwh, config.batteryCapacity, dataCoverage.days, simulationWindow, windowBounds.expectedDays, loadProfileInsight, t]);
 
 
     if (!isOpen) {

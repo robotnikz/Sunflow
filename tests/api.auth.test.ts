@@ -66,7 +66,6 @@ describe('Backend API (auth/admin)', () => {
 
     // Import after env vars are set so server.js picks them up.
     vi.resetModules();
-    // @ts-ignore importing JS module without types for this dynamic import
     const mod = (await import('../server.js')) as unknown as {
       app: any;
       shutdown: (exitProcess?: boolean) => void | Promise<void>;
@@ -118,8 +117,8 @@ describe('Backend API (auth/admin)', () => {
     const getRes = await request(app).get('/api/config');
     expect(getRes.status).toBe(200);
     expect(getRes.body.currency).toBe('CHF');
-    expect(getRes.body.solcastApiKey).toBe('');
-    expect(getRes.body.notifications?.discordWebhook).toBe('');
+    expect(getRes.body.solcastApiKey).toBe('********');
+    expect(getRes.body.notifications?.discordWebhook).toBe('********');
 
     const getAdmin = await request(app).get('/api/config').set('Authorization', `Bearer ${token}`);
     expect(getAdmin.status).toBe(200);

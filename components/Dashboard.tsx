@@ -6,7 +6,6 @@ import EnergyChart from './EnergyChart';
 import BatteryChart from './BatteryChart';
 import EfficiencyChart from './EfficiencyChart';
 import BatteryTemperatureChart from './BatteryTemperatureChart';
-import StatsCard from './StatsCard';
 import EnergyDonut from './EnergyDonut';
 import BatteryWidget from './BatteryWidget';
 import StatusTimeline from './StatusTimeline'; 
@@ -50,6 +49,9 @@ const SkeletonCard = ({ height = "h-64" }: { height?: string }) => (
   </div>
 );
 
+// Forecast and weather refresh interval (Solcast free tier allows about 10 calls a day).
+const POLL_INTERVAL = 96 * 60 * 1000;
+
 const Dashboard: React.FC<DashboardProps> = ({ data, config, error, refreshTrigger, onOpenSettings }) => {
     const { t, locale } = useI18n();
   const [timeRange, setTimeRange] = useState<TimeRange>('day');
@@ -89,6 +91,8 @@ const Dashboard: React.FC<DashboardProps> = ({ data, config, error, refreshTrigg
     // Refresh history every 60s (Standard monitoring interval)
     const interval = setInterval(fetchHistory, 60000); 
     return () => clearInterval(interval);
+  // fetchHistory reads exactly these values; it is recreated on every render, so listing it would restart the interval each time.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeRange, startDate, endDate, refreshTrigger, timeOffset]); 
 
   // 2. Fetch Status History (Fixed 24h for Timeline)
@@ -138,7 +142,7 @@ const Dashboard: React.FC<DashboardProps> = ({ data, config, error, refreshTrigg
   // Mode: Solcast ONLY for Yield. OpenMeteo ONLY for Weather Icon.
   // Interval: 96 Minutes (matches backend cache to stay within 10 reqs/16h window)
 
-  const POLL_INTERVAL = 96 * 60 * 1000; 
+  // POLL_INTERVAL lives at module scope (see top of file).
 
   // 1. SOLCAST LOGIC (Only if Key exists)
   useEffect(() => {
@@ -502,12 +506,12 @@ const Dashboard: React.FC<DashboardProps> = ({ data, config, error, refreshTrigg
                                 key={item.key}
                                 className="flex items-center justify-between gap-3 bg-slate-900/30 border border-slate-700/50 rounded-xl px-4 py-3"
                             >
-                                <div className="flex items-start gap-3">
-                                    <div className={`p-2 rounded-lg border ${item.done ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' : 'bg-slate-900/40 text-slate-300 border-slate-700'}`}>
+                                <div className="flex items-start gap-3 min-w-0">
+                                    <div className={`shrink-0 p-2 rounded-lg border ${item.done ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' : 'bg-slate-900/40 text-slate-300 border-slate-700'}`}>
                                         <Icon size={16} />
                                     </div>
-                                    <div>
-                                        <div className="flex items-center gap-2">
+                                    <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-x-2">
                                             <div className="text-sm font-medium text-slate-200">{item.label}</div>
                                             {status}
                                         </div>
@@ -558,7 +562,6 @@ const Dashboard: React.FC<DashboardProps> = ({ data, config, error, refreshTrigg
                 soc={data.battery.soc}
                 forecast={forecast}
                 solcastRateLimited={solcastRateLimited}
-                todayProduction={data.energy.today.production}
                 isDay={weather?.current.isDay ?? true} // Fallback to true if loading
                                 sunriseIso={weather?.sun?.sunrise}
                                 sunsetIso={weather?.sun?.sunset}
