@@ -758,14 +758,23 @@ export function useI18n(): I18nContextValue {
   const ctx = useContext(I18nContext);
   if (ctx) return ctx;
 
-  // Fallback (tests / isolated renders)
+  // Fallback (tests / isolated renders). Cached per language so `t` keeps its identity
+  // between renders, like the provider's memoised value (hooks list it as a dependency).
   const mode = getLanguageMode();
   const language = resolveLanguage(mode);
-  return {
-    language,
-    locale: resolveLocale(language),
-    languageMode: mode,
-    setLanguageMode: (m) => setLanguageMode(m),
-    t: (english) => (language === 'de' ? (DE[english] ?? english) : english),
-  };
+  const key = `${mode}:${language}`;
+  let cached = fallbackValues.get(key);
+  if (!cached) {
+    cached = {
+      language,
+      locale: resolveLocale(language),
+      languageMode: mode,
+      setLanguageMode: (m) => setLanguageMode(m),
+      t: (english) => (language === 'de' ? (DE[english] ?? english) : english),
+    };
+    fallbackValues.set(key, cached);
+  }
+  return cached;
 }
+
+const fallbackValues = new Map<string, I18nContextValue>();

@@ -58,7 +58,7 @@ const currencySymbolFor = (currency: string | undefined) => {
 
 const clampNumber = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
-const SmartRecommendations: React.FC<SmartRecommendationsProps> = ({ power, soc, forecast, solcastRateLimited, todayProduction, isDay, sunriseIso, sunsetIso, batteryCapacity, appliances, hasSolcastKey, reserveSocPct, currency, gridCostPerKwh }) => {
+const SmartRecommendations: React.FC<SmartRecommendationsProps> = ({ power, soc, forecast, solcastRateLimited, isDay, sunriseIso, sunsetIso, batteryCapacity, appliances, hasSolcastKey, reserveSocPct, currency, gridCostPerKwh }) => {
     const { t } = useI18n();
     const deviceList = (appliances || []).filter(app => Number(app?.watts || 0) > 0);
     const currencySymbol = currencySymbolFor(currency);
@@ -121,7 +121,7 @@ const SmartRecommendations: React.FC<SmartRecommendationsProps> = ({ power, soc,
   
   // Available Power Logic
   let totalAvailablePower = 0;
-  let divertableAmount = 0;
+  let divertableAmount: number;
 
   if (isBatterySafe) {
       divertableAmount = batteryCharging;

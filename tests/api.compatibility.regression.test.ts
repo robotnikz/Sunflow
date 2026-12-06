@@ -65,7 +65,6 @@ describe('Backend API (compatibility / default mode)', () => {
     process.env.DATA_DIR = dataDir;
 
     vi.resetModules();
-    // @ts-ignore importing JS module without types
     const mod = (await import('../server.js')) as unknown as ServerModule;
     ({ app, shutdown } = mod);
   });

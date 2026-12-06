@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Settings, RefreshCw, AlertCircle, Sun, Battery, Zap, Home, Download, Moon } from 'lucide-react';
+import { Settings, RefreshCw, AlertCircle, Sun, Download, Moon } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import SettingsModal from './components/SettingsModal';
 import { useToast } from './components/Toaster';

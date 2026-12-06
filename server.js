@@ -286,8 +286,6 @@ const canonicalizeDiscordWebhookUrl = (webhookUrl) => {
     return canonical.toString();
 };
 
-const isAllowedDiscordWebhook = (webhookUrl) => !!canonicalizeDiscordWebhookUrl(webhookUrl);
-
 const stripDangerousKeys = (value) => {
     if (!value || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map(stripDangerousKeys);
@@ -621,7 +619,7 @@ const getTodaySunTimes = async (config) => {
         };
 
         return data;
-    } catch (e) {
+    } catch {
         return null;
     }
 };
@@ -648,18 +646,6 @@ const parseOpenMeteoLocalIsoToUtcMs = (isoString, utcOffsetSeconds = 0) => {
     // Convert to UTC by subtracting the offset.
     const utcMsAssumingUtc = Date.UTC(year, month - 1, day, hour, minute, second);
     return utcMsAssumingUtc - (Number(utcOffsetSeconds) * 1000);
-};
-
-const isNowBetweenSunriseAndSunset = (sunTimes, nowDate = new Date()) => {
-    if (!sunTimes?.sunriseIso || !sunTimes?.sunsetIso) return null;
-    const utcOffsetSeconds = Number.isFinite(Number(sunTimes?.utcOffsetSeconds)) ? Number(sunTimes.utcOffsetSeconds) : 0;
-
-    const sunriseMs = parseOpenMeteoLocalIsoToUtcMs(sunTimes.sunriseIso, utcOffsetSeconds);
-    const sunsetMs = parseOpenMeteoLocalIsoToUtcMs(sunTimes.sunsetIso, utcOffsetSeconds);
-    if (!Number.isFinite(sunriseMs) || !Number.isFinite(sunsetMs)) return null;
-
-    const nowMs = nowDate.getTime();
-    return nowMs >= sunriseMs && nowMs < sunsetMs;
 };
 
 // --- FRONIUS INVERTER CACHE (Throttling) ---
@@ -736,7 +722,7 @@ const fetchFroniusData = async (ip) => {
         };
         
         return powerFlowData;
-    } catch (error) {
+    } catch {
         return null;
     }
 };
@@ -842,7 +828,7 @@ const sendDiscordNotification = async (webhookUrl, title, description, color, fi
 
 // Helper function to check health status (Heavy query, run infrequently)
 const checkBatteryHealthNotification = (config, nominalCapacity) => {
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
         if (!config.notifications?.triggers?.batteryHealth) return resolve();
         if (Date.now() - notifyState.lastSohCheck < 24 * 60 * 60 * 1000) return resolve(); // Check once per 24h
 
@@ -1005,7 +991,8 @@ if (!IS_TEST) {
 
 
 // Polling Job - 1 Minute Interval
-if (!IS_TEST) setInterval(async () => {
+// One poll: read the inverter, notify, log a row. Exported for tests.
+const pollInverterOnce = async () => {
     const config = getConfig();
     if (!config.inverterIp) return;
 
@@ -1014,12 +1001,12 @@ if (!IS_TEST) setInterval(async () => {
     const batteryTemp = Number.isFinite(Number(realtimeTemps?.battery)) ? Number(realtimeTemps.battery) : null;
     
     let p_pv = 0, p_load = 0, p_grid = 0, p_batt = 0, soc = 0, e_day = 0;
-    let statusCode = 0; // 0 = Offline
+    let statusCode; // 0 = Offline, 1 = OK, 2 = Error, 3 = Sleeping
 
     if (rawData && rawData.Body && rawData.Body.Data) {
         const apiCode = rawData.Head?.Status?.Code;
-        const site = rawData.Body.Data.Site;
-        const inverters = rawData.Body.Data.Inverters;
+        const site = rawData.Body.Data.Site || {};
+        const inverters = rawData.Body.Data.Inverters || {};
         const inverterKey = Object.keys(inverters)[0]; 
         const inverterData = inverters[inverterKey];
 
@@ -1258,6 +1245,16 @@ if (!IS_TEST) setInterval(async () => {
         if (err) console.error('Failed to finalize energy_log insert statement:', err.message);
     });
 
+};
+
+// A malformed inverter answer (e.g. during a firmware update) must not take the server down:
+// an exception in an async interval callback is an unhandled rejection, which ends the process.
+if (!IS_TEST) setInterval(async () => {
+    try {
+        await pollInverterOnce();
+    } catch (e) {
+        console.error('[Poll] Inverter poll failed:', e?.message || e);
+    }
 }, 60 * 1000); // 1 Minute
 
 // --- Version & Update Check Cache ---
@@ -1788,8 +1785,8 @@ app.get('/api/data', async (req, res) => {
     };
 
     if (rawData && rawData.Body && rawData.Body.Data) {
-        const site = rawData.Body.Data.Site;
-        const inverters = rawData.Body.Data.Inverters;
+        const site = rawData.Body.Data.Site || {};
+        const inverters = rawData.Body.Data.Inverters || {};
         const inverterKey = Object.keys(inverters)[0];
         
         responseData.power = {
@@ -2190,20 +2187,12 @@ app.get('/api/roi', (req, res) => {
                 let dbReturned = 0;
                 let totalDbSelfConsumedKwh = 0;
                 let totalDbExportedKwh = 0;
-                let totalDbDays = 0;
 
                 const ninetyDaysAgo = new Date();
                 ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
                 let recentDbExport = 0;
                 let recentDbSelfCons = 0;
                 let oldestInWindow = null;
-
-                if (rows.length > 0) {
-                     const firstTs = new Date(rows[0].timestamp);
-                     const lastTs = new Date(rows[rows.length-1].timestamp);
-                     totalDbDays = (lastTs.getTime() - firstTs.getTime()) / (1000 * 60 * 60 * 24);
-                     if (totalDbDays < 0.01) totalDbDays = 0.01;
-                }
 
                 rows.forEach((r, idx) => {
                     const tsDate = new Date(r.timestamp);
@@ -2469,7 +2458,6 @@ app.get('/api/history', (req, res) => {
     const startDate = req.query.start;
     const endDate = req.query.end;
     let queryTimeClause = "";
-    let groupBy = 1; 
 
     // Variable declaration for boundary checks
     let start, end;
@@ -2518,48 +2506,45 @@ app.get('/api/history', (req, res) => {
         };
 
         switch(range) {
-            case 'hour':
+            case 'hour': {
                 const startHour = new Date(now);
                 startHour.setHours(startHour.getHours() + offset);
                 startHour.setMinutes(0, 0, 0);
                 start = startHour;
                 end = new Date(startHour);
                 end.setHours(end.getHours() + 1);
-                groupBy = 1; 
                 break;
-            case 'day': 
+            }
+            case 'day': {
                 const startDay = new Date(now);
                 startDay.setDate(startDay.getDate() + offset);
                 startDay.setHours(0, 0, 0, 0);
                 start = startDay;
                 end = new Date(startDay);
                 end.setDate(end.getDate() + 1);
-                groupBy = 1; 
                 break;
-            case 'week': 
+            }
+            case 'week': {
                 const refDate = new Date(now);
                 refDate.setDate(refDate.getDate() + (offset * 7));
                 start = getStartOfWeek(refDate);
                 end = new Date(start);
                 end.setDate(end.getDate() + 7);
-                groupBy = 5; 
                 break;
+            }
             case 'month': 
                 start = new Date(now.getFullYear(), now.getMonth() + offset, 1, 0, 0, 0);
                 end = new Date(now.getFullYear(), now.getMonth() + offset + 1, 1, 0, 0, 0);
-                groupBy = 30; 
                 break;
             case 'year': 
                 start = new Date(now.getFullYear() + offset, 0, 1, 0, 0, 0);
                 end = new Date(now.getFullYear() + offset + 1, 0, 1, 0, 0, 0); 
-                groupBy = 1440; 
                 break;
             default: 
                 start = new Date(now);
                 start.setHours(0, 0, 0, 0);
                 end = new Date(start);
                 end.setDate(end.getDate() + 1);
-                groupBy = 1;
         }
     }
 
@@ -2705,7 +2690,7 @@ app.get('/api/history', (req, res) => {
                     // Strict boundary check to avoid "leaking" next year/month points into chart
                     if (rowMs < startMs || rowMs >= endMs) return;
 
-                    let key = "";
+                    let key;
                     if (range === 'year') {
                          key = `${rowDate.getFullYear()}-${String(rowDate.getMonth() + 1).padStart(2, '0')}-01 00:00:00`;
                     } else {
@@ -3166,7 +3151,7 @@ app.post('/api/preview-csv', requireAdmin, upload.single('file'), (req, res) => 
     let fileContent;
     try {
         fileContent = fs.readFileSync(filePath, 'utf8');
-    } catch (e) {
+    } catch {
         try { fs.unlinkSync(filePath); } catch { /* ignore */ }
         return res.status(400).json({ error: 'Failed to read uploaded file' });
     }
@@ -3275,4 +3260,11 @@ if (!IS_TEST && IS_MAIN) {
     process.on('SIGTERM', () => shutdown(true));
 }
 
-export { app, shutdown };
+// Last line of defence: log instead of crashing on a stray promise rejection.
+if (!IS_TEST) {
+    process.on('unhandledRejection', (reason) => {
+        console.error('[Process] Unhandled promise rejection:', reason?.message || reason);
+    });
+}
+
+export { app, shutdown, pollInverterOnce };

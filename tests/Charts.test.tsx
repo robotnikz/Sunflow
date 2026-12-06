@@ -1,5 +1,5 @@
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 import EnergyChart from '../components/EnergyChart';
 import BatteryChart from '../components/BatteryChart';

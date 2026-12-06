@@ -41,33 +41,33 @@
     "react-dom": "^19.2.7",
     "recharts": "^3.9.0",
     "semver": "^7.8.5",
-    "sqlite3": "^5.1.7"
+    "sqlite3": "^6.0.1"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.2",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.61.1",
-    "@semantic-release/changelog": "^6.0.3",
-    "@semantic-release/git": "^10.0.1",
+    "@semantic-release/changelog": "^7.0.0",
+    "@semantic-release/git": "^11.0.1",
     "@semantic-release/npm": "^13.1.5",
     "@tailwindcss/postcss": "^4.3.1",
-    "@testing-library/jest-dom": "^6.5.0",
+    "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@types/compression": "^1.8.1",
-    "@types/node": "^25.6.2",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@types/supertest": "^7.2.0",
     "@vitejs/plugin-react": "^6.0.3",
-    "autocannon": "^8.0.0",
+    "autocannon": "^9.0.0",
     "autoprefixer": "^10.5.2",
-    "concurrently": "^9.2.3",
-    "eslint": "^9.9.0",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "jsdom": "^28.1.0",
+    "jsdom": "^31.0.1",
     "postcss": "^8.5.14",
-    "semantic-release": "^25.0.5",
+    "semantic-release": "^26.0.1",
     "supertest": "^7.2.2",
     "tailwindcss": "^4.1.18",
     "typescript": "^5.9.3",
@@ -76,8 +76,14 @@
     "vitest": "^4.1.9"
   },
   "overrides": {
-    "npm": "11.10.0",
-    "tar": "7.5.9"
+    "npm": "11.21.3",
+    "tar": "^8.0.2",
+    "eslint-plugin-react": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    }
   },
   "release": {
     "branches": [

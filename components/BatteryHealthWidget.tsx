@@ -2,7 +2,7 @@
 import React from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { BatteryHealthData } from '../types';
-import { Activity, Battery, Zap, AlertTriangle } from 'lucide-react';
+import { Activity, Battery, Zap } from 'lucide-react';
 import { useI18n } from '../services/i18n';
 
 interface BatteryHealthWidgetProps {

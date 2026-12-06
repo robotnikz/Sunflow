@@ -1,6 +1,6 @@
 
 import React from 'react';
-import { BatteryCharging, Zap, Clock, Battery, ArrowDown, ArrowUp, Thermometer } from 'lucide-react';
+import { Clock, Battery, ArrowDown, ArrowUp, Thermometer } from 'lucide-react';
 import { useI18n } from '../services/i18n';
 
 interface BatteryWidgetProps {
@@ -23,7 +23,6 @@ const BatteryWidget: React.FC<BatteryWidgetProps> = ({ soc, power, state, capaci
   const circumference = normalizedRadius * 2 * Math.PI;
   // We want a 240-degree arc (open at bottom)
   const arcAngle = 240; 
-  const offsetAngle = (360 - arcAngle) / 2; // Rotate so gap is at bottom
   
   // Calculate stroke-dasharray for the arc
   // We only want to draw 'arcAngle' portion of the circle
