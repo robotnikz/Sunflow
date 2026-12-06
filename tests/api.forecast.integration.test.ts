@@ -62,6 +62,8 @@ describe('Backend API (forecast integration)', () => {
 
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sunflow-test-'));
     process.env.DATA_DIR = dataDir;
+    // These tests are about data handling, not access control (see api.auth*.test.ts).
+    process.env.SUNFLOW_AUTH_DISABLED = 'true';
 
     // Start with no Solcast config.
     writeConfig(dataDir, { currency: 'EUR' });
@@ -77,6 +79,7 @@ describe('Backend API (forecast integration)', () => {
     } finally {
       vi.useRealTimers();
       delete process.env.DATA_DIR;
+      delete process.env.SUNFLOW_AUTH_DISABLED;
       delete process.env.SUNFLOW_ADMIN_TOKEN;
       delete process.env.SUNFLOW_PROTECT_SECRETS;
       await rmDirWithRetries(dataDir);

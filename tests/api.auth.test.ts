@@ -117,8 +117,8 @@ describe('Backend API (auth/admin)', () => {
     const getRes = await request(app).get('/api/config');
     expect(getRes.status).toBe(200);
     expect(getRes.body.currency).toBe('CHF');
-    expect(getRes.body.solcastApiKey).toBe('');
-    expect(getRes.body.notifications?.discordWebhook).toBe('');
+    expect(getRes.body.solcastApiKey).toBe('********');
+    expect(getRes.body.notifications?.discordWebhook).toBe('********');
 
     const getAdmin = await request(app).get('/api/config').set('Authorization', `Bearer ${token}`);
     expect(getAdmin.status).toBe(200);

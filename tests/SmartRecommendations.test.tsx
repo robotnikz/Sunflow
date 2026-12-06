@@ -24,7 +24,6 @@ describe('SmartRecommendations Logic', () => {
   const defaultProps = {
     forecast: null,
     solcastRateLimited: false,
-    todayProduction: 10,
     isDay: true,
     batteryCapacity: 10,
     appliances: mockAppliances,

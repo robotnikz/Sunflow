@@ -13,6 +13,7 @@ import { fileURLToPath } from 'url';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { pathToFileURL } from 'url';
+import { createAuth, createSameOriginGuard, SESSION_COOKIE } from './auth.js';
 
 const require = createRequire(import.meta.url);
 const sqlite3 = require('sqlite3').verbose();
@@ -168,7 +169,26 @@ if (fs.existsSync(DB_FILE)) {
 // --- SECURITY MIDDLEWARE ---
 // 1. Helmet: Sets various HTTP headers to secure the app
 app.use(helmet({
-    contentSecurityPolicy: false, // Disabled for simple dev/dashboard setup (inline scripts etc)
+    // The built app has no inline scripts. Styles: Recharts and index.html use inline styles.
+    // The browser fetches the weather from Open-Meteo directly.
+    contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            styleSrc: ["'self'", "'unsafe-inline'"],
+            imgSrc: ["'self'", 'data:'],
+            fontSrc: ["'self'", 'data:'],
+            connectSrc: ["'self'", 'https://api.open-meteo.com'],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            formAction: ["'self'"],
+            frameAncestors: ["'none'"],
+            // No upgrade-insecure-requests: SunFlow is usually served over plain HTTP in the LAN.
+        },
+    },
+    // Plain-HTTP LAN deployments: HSTS would lock browsers out of http:// for a year.
+    strictTransportSecurity: false,
     crossOriginEmbedderPolicy: false,
 }));
 
@@ -209,28 +229,29 @@ const apiLimiter = rateLimit({
 });
 app.use('/api/', apiLimiter);
 
+// CSRF: only SunFlow's own origin (and configured CORS origins) may change data.
+const sameOriginAllowlist = new Set([
+    ...corsAllowlist,
+    ...(process.env.NODE_ENV !== 'production' ? devCorsAllowlist : []),
+]);
+app.use('/api/', createSameOriginGuard({ allowedOrigins: sameOriginAllowlist }));
+
 // 4. Compression (Gzip): Reduces JSON payload size significantly
 app.use(compression());
 
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '1mb' }));
 
-// Optional: protect write/admin routes via Bearer token.
-// If SUNFLOW_ADMIN_TOKEN is unset, everything remains open (backwards compatible).
+// Admin protection for every change (see auth.js): admin password session or
+// `Authorization: Bearer <SUNFLOW_ADMIN_TOKEN>`. SUNFLOW_AUTH_DISABLED=true turns it off.
+const auth = createAuth({ dataDir: DATA_DIR });
+
 const requireAdmin = (req, res, next) => {
-    const token = process.env.SUNFLOW_ADMIN_TOKEN;
-    if (!token) return next();
-
-    const auth = String(req.headers.authorization || '');
-    if (auth === `Bearer ${token}`) return next();
-    return res.status(401).json({ error: 'Unauthorized' });
+    if (auth.isAdminRequest(req)) return next();
+    const code = auth.isConfigured() ? 'AUTH_REQUIRED' : 'AUTH_SETUP_REQUIRED';
+    return res.status(401).json({ error: 'Unauthorized', code });
 };
 
-const isAdminRequest = (req) => {
-    const token = process.env.SUNFLOW_ADMIN_TOKEN;
-    if (!token) return true;
-    const auth = String(req.headers.authorization || '');
-    return auth === `Bearer ${token}`;
-};
+const isAdminRequest = (req) => auth.isAdminRequest(req);
 
 const sanitizeInverterHost = (host) => {
     if (!host || typeof host !== 'string') return null;
@@ -298,14 +319,15 @@ const stripDangerousKeys = (value) => {
     return out;
 };
 
+// Secrets are only sent to admins. Viewers get a placeholder, so the dashboard still knows
+// that a forecast key / webhook is configured (it shows the forecast and the checklist state).
+const SECRET_PLACEHOLDER = '********';
 const redactConfigForClient = (config) => {
-    const tokenSet = !!process.env.SUNFLOW_ADMIN_TOKEN;
-    const protectSecrets = process.env.SUNFLOW_PROTECT_SECRETS !== 'false';
-    if (!tokenSet || !protectSecrets) return config;
+    if (process.env.SUNFLOW_PROTECT_SECRETS === 'false') return config;
 
     const safe = stripDangerousKeys(config);
-    if (safe?.notifications?.discordWebhook) safe.notifications.discordWebhook = '';
-    if (safe?.solcastApiKey) safe.solcastApiKey = '';
+    if (safe?.notifications?.discordWebhook) safe.notifications.discordWebhook = SECRET_PLACEHOLDER;
+    if (safe?.solcastApiKey) safe.solcastApiKey = SECRET_PLACEHOLDER;
     return safe;
 };
 
@@ -1314,6 +1336,58 @@ const getVersionInfo = async () => {
 
 
 // --- API ---
+
+// --- Admin authentication ---
+const authActionLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: IS_TEST ? 1000 : 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many attempts. Please wait a few minutes.' },
+});
+
+const setSessionCookie = (req, res, token) => res.cookie(SESSION_COOKIE, token, auth.cookieOptions(req));
+
+app.get('/api/auth/status', (req, res) => {
+    res.json(auth.status(req));
+});
+
+app.post('/api/auth/setup', authActionLimiter, (req, res) => {
+    if (auth.isDisabled()) return res.status(400).json({ error: 'Authentication is disabled' });
+    try {
+        const token = auth.setup(req.body?.password);
+        setSessionCookie(req, res, token);
+        res.json(auth.status({ headers: { cookie: `${SESSION_COOKIE}=${token}` } }));
+    } catch (e) {
+        res.status(e.status || 500).json({ error: e.message });
+    }
+});
+
+app.post('/api/auth/login', authActionLimiter, (req, res) => {
+    if (auth.isDisabled()) return res.status(400).json({ error: 'Authentication is disabled' });
+    if (!auth.isConfigured()) return res.status(409).json({ error: 'No password set yet', code: 'AUTH_SETUP_REQUIRED' });
+    const token = auth.login(req.body?.password);
+    if (!token) return res.status(401).json({ error: 'Wrong password', code: 'AUTH_REQUIRED' });
+    setSessionCookie(req, res, token);
+    res.json(auth.status({ headers: { cookie: `${SESSION_COOKIE}=${token}` } }));
+});
+
+app.post('/api/auth/logout', (req, res) => {
+    auth.logout(req);
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    res.json({ success: true });
+});
+
+app.post('/api/auth/change-password', authActionLimiter, requireAdmin, (req, res) => {
+    if (auth.isDisabled()) return res.status(400).json({ error: 'Authentication is disabled' });
+    try {
+        const token = auth.changePassword(req.body?.currentPassword, req.body?.newPassword);
+        setSessionCookie(req, res, token);
+        res.json({ success: true });
+    } catch (e) {
+        res.status(e.status || 500).json({ error: e.message });
+    }
+});
 
 app.get('/api/config', (req, res) => {
     const config = getConfig();

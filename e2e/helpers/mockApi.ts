@@ -275,6 +275,7 @@ export async function installApiMocks(page: Page, opts: MockApiOptions = {}) {
   let nextExpenseId = Math.max(0, ...state.expenses.map(e => e.id)) + 1;
 
   // Core app calls
+  await page.route('**/api/auth/status', async route => fulfillJson(route, { enabled: true, configured: true, authenticated: true }));
   await page.route('**/api/info', async route => fulfillJson(route, { version: '1.11.0', updateAvailable: false, latestVersion: '1.11.0', releaseUrl: '' }));
 
   await page.route('**/api/config', async route => {

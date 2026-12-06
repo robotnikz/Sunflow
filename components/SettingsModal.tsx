@@ -5,6 +5,7 @@ import { X, Save, Plus, Trash2, Calendar, DollarSign, Euro, PoundSterling, MapPi
 import { getTariffs, addTariff, deleteTariff, getExpenses, addExpense, deleteExpense, getConfig } from '../services/api';
 import { ICON_MAP } from './SmartRecommendations';
 import CsvImporter from './CsvImporter';
+import AccountSettings from './AccountSettings';
 import { useToast } from './Toaster';
 import { useI18n } from '../services/i18n';
 import {
@@ -19,11 +20,14 @@ import {
 interface SettingsModalProps {
   currentConfig: SystemConfig;
   onSave: (config: SystemConfig) => void;
+  /** Admin login is active: show the "Admin access" block (change password, sign out). */
+  authEnabled?: boolean;
+  onSignedOut?: () => void;
   onClose: () => void;
     initialTab?: 'general' | 'notifications' | 'tariffs' | 'expenses' | 'appliances' | 'history' | 'import';
 }
 
-const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, onClose, initialTab }) => {
+const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, onClose, initialTab, authEnabled, onSignedOut }) => {
     const { push } = useToast();
     const { t, locale } = useI18n();
 
@@ -978,6 +982,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ currentConfig, onSave, on
                                 <button type="submit" className="flex items-center gap-2 px-6 py-2 bg-yellow-500 text-slate-900 font-bold rounded-lg hover:bg-yellow-400 transition"><Save size={18} /> {t('Save Settings')}</button>
               </div>
                         </form>
+                        {authEnabled && onSignedOut && (
+                            <div className="mt-8">
+                                <AccountSettings onSignedOut={onSignedOut} />
+                            </div>
+                        )}
                     </div>
 
           {/* ... Notifications ... */}

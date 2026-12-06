@@ -44,7 +44,7 @@ const rmDirWithRetries = async (dir: string) => {
   fs.rmSync(dir, { recursive: true, force: true });
 };
 
-describe('Backend API (compatibility / default mode)', () => {
+describe('Backend API (compatibility: SUNFLOW_AUTH_DISABLED=true keeps the pre-2.0 open mode)', () => {
   let dataDir: string;
   let app: any;
     let shutdown: (exitProcess?: boolean) => void | Promise<void>;
@@ -57,8 +57,9 @@ describe('Backend API (compatibility / default mode)', () => {
     process.env.DISABLE_UPDATE_CHECK = '1';
     process.env.TZ = 'Europe/Berlin';
 
-    // IMPORTANT: default mode means no admin token is set.
+    // Opt-out mode: no admin token, auth explicitly disabled (behaves like SunFlow 1.x).
     delete process.env.SUNFLOW_ADMIN_TOKEN;
+    process.env.SUNFLOW_AUTH_DISABLED = 'true';
     delete process.env.SUNFLOW_PROTECT_SECRETS;
 
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sunflow-test-'));
@@ -74,11 +75,12 @@ describe('Backend API (compatibility / default mode)', () => {
         await Promise.resolve(shutdown?.(false));
     } finally {
       delete process.env.DATA_DIR;
+      delete process.env.SUNFLOW_AUTH_DISABLED;
       await rmDirWithRetries(dataDir);
     }
   });
 
-  it('allows POST /api/config without Authorization when SUNFLOW_ADMIN_TOKEN is unset', async () => {
+  it('allows POST /api/config without Authorization when auth is disabled', async () => {
     const cfg = {
       currency: 'EUR',
       solcastApiKey: 'secret-key',
@@ -102,7 +104,7 @@ describe('Backend API (compatibility / default mode)', () => {
     expect(getRes.body.notifications?.discordWebhook).toBe('https://discord.com/api/webhooks/123/abc');
   });
 
-  it('allows tariffs and expenses writes without Authorization when SUNFLOW_ADMIN_TOKEN is unset', async () => {
+  it('allows tariffs and expenses writes without Authorization when auth is disabled', async () => {
     const tariffRes = await request(app)
       .post('/api/tariffs')
       .send({ validFrom: '2026-01-01', costPerKwh: 0.5, feedInTariff: 0.1 })
@@ -116,7 +118,7 @@ describe('Backend API (compatibility / default mode)', () => {
     expect(expenseRes.status).toBe(200);
   });
 
-  it('allows CSV preview/import without Authorization when SUNFLOW_ADMIN_TOKEN is unset', async () => {
+  it('allows CSV preview/import without Authorization when auth is disabled', async () => {
     const csv = [
       'timestamp,power_pv,power_load,power_grid,power_battery,soc',
       '2026-01-15T10:00:00Z,100,200,-50,0,80',
@@ -149,7 +151,7 @@ describe('Backend API (compatibility / default mode)', () => {
     expect(importRes.body.imported).toBe(2);
   });
 
-  it('tests notifications against persisted webhook and ignores request body webhookUrl (default mode)', async () => {
+  it('tests notifications against persisted webhook and ignores request body webhookUrl (auth disabled)', async () => {
     const axiosPost = vi.mocked((axios as any).post);
 
     // Persist webhook in config

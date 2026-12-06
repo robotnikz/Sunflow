@@ -33,17 +33,20 @@ If you only run SunFlow on a trusted home LAN, you can skip some items — but *
 
 ## 2) Required environment hardening
 
-- Set an admin token:
+- Set the admin password (asked for the first time you open the settings; stored as a scrypt hash in `DATA_DIR/auth.json`).
+- For scripts, optionally set an admin token:
   - `SUNFLOW_ADMIN_TOKEN` to a long, random value
   - Call write endpoints with `Authorization: Bearer <token>`
+- Only set `SUNFLOW_AUTH_DISABLED=true` if a reverse proxy in front of SunFlow already requires a login.
 - Set a CORS allowlist for browser access from non-localhost origins:
   - `CORS_ORIGIN=https://your-domain.example` (comma-separated list)
 - If running behind a reverse proxy, set:
   - `TRUST_PROXY=1`
 
 Verification steps:
-- Without `Authorization: Bearer …`, write endpoints should return `401`.
-- `GET /api/config` should redact secrets when admin token protection is enabled.
+- Without a login session or `Authorization: Bearer …`, write endpoints return `401`.
+- `GET /api/config` without login shows `********` instead of the Solcast key and Discord webhook.
+- A write request with a foreign `Origin` header returns `403`.
 
 ## 3) Discord webhook SSRF guard
 

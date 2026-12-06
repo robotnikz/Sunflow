@@ -3,6 +3,78 @@ import { InverterData, SystemConfig, HistoryData, TimeRange, Tariff, Expense, Ro
 
 const API_BASE = ''; 
 
+/** Thrown when a change needs the admin password (or the session has expired). */
+export class AuthRequiredError extends Error {
+  readonly setupRequired: boolean;
+  constructor(setupRequired: boolean) {
+    super(setupRequired ? 'Admin password not set yet' : 'Admin login required');
+    this.name = 'AuthRequiredError';
+    this.setupRequired = setupRequired;
+  }
+}
+
+const throwIfAuthRequired = async (res: Response): Promise<void> => {
+  if (res.status !== 401) return;
+  let code = '';
+  try {
+    code = (await res.clone().json())?.code || '';
+  } catch {
+    // not JSON
+  }
+  throw new AuthRequiredError(code === 'AUTH_SETUP_REQUIRED');
+};
+
+// --- Admin authentication ---
+
+export interface AuthStatus {
+  enabled: boolean;
+  configured: boolean;
+  authenticated: boolean;
+}
+
+const postJson = (path: string, body: unknown) =>
+  fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+const errorMessage = async (res: Response, fallback: string): Promise<string> => {
+  try {
+    return (await res.json())?.error || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+export const getAuthStatus = async (): Promise<AuthStatus> => {
+  const res = await fetch(`${API_BASE}/api/auth/status`);
+  if (!res.ok) throw new Error('Failed to read login status');
+  return res.json();
+};
+
+export const setupAdminPassword = async (password: string): Promise<AuthStatus> => {
+  const res = await postJson('/api/auth/setup', { password });
+  if (!res.ok) throw new Error(await errorMessage(res, 'Setting the password failed'));
+  return res.json();
+};
+
+export const loginAdmin = async (password: string): Promise<AuthStatus> => {
+  const res = await postJson('/api/auth/login', { password });
+  if (!res.ok) throw new Error(await errorMessage(res, 'Login failed'));
+  return res.json();
+};
+
+export const logoutAdmin = async (): Promise<void> => {
+  await postJson('/api/auth/logout', {});
+};
+
+export const changeAdminPassword = async (currentPassword: string, newPassword: string): Promise<void> => {
+  const res = await postJson('/api/auth/change-password', { currentPassword, newPassword });
+  await throwIfAuthRequired(res);
+  if (!res.ok) throw new Error(await errorMessage(res, 'Changing the password failed'));
+};
+
 export const getRealtimeData = async (): Promise<InverterData> => {
   const res = await fetch(`${API_BASE}/api/data`);
   if (!res.ok) throw new Error("API call failed");
@@ -50,6 +122,7 @@ export const saveConfig = async (config: SystemConfig): Promise<void> => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(config)
   });
+  await throwIfAuthRequired(res);
   if (!res.ok) throw new Error("API call failed");
 };
 
@@ -80,6 +153,7 @@ export const addTariff = async (tariff: Tariff): Promise<void> => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(tariff)
   });
+  await throwIfAuthRequired(res);
   if (!res.ok) throw new Error("Failed to add tariff");
 };
 
@@ -87,6 +161,7 @@ export const deleteTariff = async (id: number): Promise<void> => {
   const res = await fetch(`${API_BASE}/api/tariffs/${id}`, {
     method: 'DELETE'
   });
+  await throwIfAuthRequired(res);
   if (!res.ok) throw new Error("Failed to delete tariff");
 };
 
@@ -104,6 +179,7 @@ export const addExpense = async (expense: Expense): Promise<void> => {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(expense)
   });
+  await throwIfAuthRequired(res);
   if (!res.ok) throw new Error("Failed to add expense");
 };
 
@@ -111,6 +187,7 @@ export const deleteExpense = async (id: number): Promise<void> => {
   const res = await fetch(`${API_BASE}/api/expenses/${id}`, {
     method: 'DELETE'
   });
+  await throwIfAuthRequired(res);
   if (!res.ok) throw new Error("Failed to delete expense");
 };
 
@@ -130,6 +207,7 @@ export const previewCsv = async (file: File): Promise<CsvPreview> => {
         body: formData
     });
     
+    await throwIfAuthRequired(res);
     if (!res.ok) throw new Error("CSV Preview Failed");
     return res.json();
 };
@@ -144,6 +222,7 @@ export const importCsv = async (file: File, mapping: any): Promise<{success: boo
         body: formData
     });
     
+    await throwIfAuthRequired(res);
     if (!res.ok) throw new Error("CSV Import Failed");
     return res.json();
 };

@@ -87,70 +87,51 @@ test.describe('mocked UI E2E (broad coverage)', () => {
     // Ensure the app shell is rendered before opening Settings.
     await expect(page.getByText('SunFlow')).toBeVisible();
 
-    await page.getByTitle('Settings').click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'System Settings' });
     await expect(dialog).toBeVisible();
 
-    // Tariffs: add second tariff and delete it.
-    await dialog.getByRole('button', { name: /prices/i }).click();
-    await expect(dialog.getByText('Add Price Change')).toBeVisible();
+    // Tariffs: add a second entry and delete it (confirmation is a toast with an action button).
+    await dialog.getByRole('tab', { name: /tariffs/i }).click();
+    await expect(dialog.getByText('Add Tariff Change')).toBeVisible();
 
     const tariffDate = dialog.locator('label:has-text("Valid From")').locator('..').locator('input[type="date"]');
     await tariffDate.fill(new Date().toISOString().split('T')[0]);
 
     await dialog.locator('label:has-text("Grid Cost / kWh")').locator('..').locator('input[type="number"]').fill('0.31');
-    await dialog.locator('label:has-text("Feed-in / kWh")').locator('..').locator('input[type="number"]').fill('0.07');
+    await dialog.locator('label:has-text("Feed-in / kWh")').locator('..').locator('input[type="number"]').first().fill('0.07');
 
-    await dialog.getByRole('button', { name: 'Add Price Entry' }).click();
-    await expect(dialog.getByText('Price History')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Add Tariff Entry' }).click();
+    await expect(page.getByText('Price entry added.')).toBeVisible();
 
-    const tariffRows = dialog.locator('table tbody tr');
+    const tariffRows = dialog.locator('#sunflow-settings-panel-tariffs table tbody tr');
+    const toasts = page.locator('[aria-live="polite"]');
     await expect(tariffRows).toHaveCount(2);
 
-    // Delete one entry: accept confirm.
-    {
-      page.once('dialog', async d => d.accept());
-      await tariffRows.first().locator('button[type="button"]').click();
-      await expect(tariffRows).toHaveCount(1);
-    }
+    await tariffRows.first().locator('button[type="button"]').click();
+    await toasts.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(tariffRows).toHaveCount(1);
 
-    // Attempt to delete the final remaining tariff: confirm accept; expect alert.
-    // (Our mock simulates backend constraint and SettingsModal shows alert.)
-    {
-      let alertMsg: string | null = null;
-      const handler = async (d: any) => {
-        if (d.type() === 'confirm') {
-          await d.accept();
-          return;
-        }
-        if (d.type() === 'alert') {
-          alertMsg = d.message();
-          await d.accept();
-          page.off('dialog', handler);
-          return;
-        }
-        await d.accept();
-      };
-      page.on('dialog', handler);
-
-      await tariffRows.first().locator('button[type="button"]').click();
-      await expect.poll(() => alertMsg, { timeout: 5000 }).toContain('Could not delete tariff');
-      await expect(tariffRows).toHaveCount(1);
-    }
+    // The last remaining tariff cannot be deleted (backend constraint, mocked).
+    await tariffRows.first().locator('button[type="button"]').click();
+    await toasts.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.getByText('You must keep at least one price entry.')).toBeVisible();
+    await expect(tariffRows).toHaveCount(1);
 
     // Expenses: add then delete.
-    await dialog.getByRole('button', { name: /roi/i }).click();
+    await dialog.getByRole('tab', { name: /expenses/i }).click();
     await expect(dialog.getByRole('heading', { name: 'Add Expense' })).toBeVisible();
 
     await dialog.getByPlaceholder('e.g. Initial Installation').fill('Maintenance');
     await dialog.locator('label:has-text("Amount")').locator('..').locator('input[type="number"]').fill('99.99');
     await dialog.getByRole('button', { name: 'Add Expense' }).click();
+    await expect(page.getByText('Expense added.')).toBeVisible();
 
-    // Delete last expense (trash button), accept confirm.
-    {
-      page.once('dialog', async d => d.accept());
-      await dialog.locator('table').locator('button[type="button"]').last().click();
-    }
+    const expenseRows = dialog.locator('#sunflow-settings-panel-expenses table tbody tr');
+    const before = await expenseRows.count();
+    await expenseRows.last().locator('button[type="button"]').click();
+    await toasts.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(expenseRows).toHaveCount(before - 1);
   });
 
   test('settings: appliances list can be saved', async ({ page }) => {
@@ -159,10 +140,10 @@ test.describe('mocked UI E2E (broad coverage)', () => {
 
     await expect(page.getByText('SunFlow')).toBeVisible();
 
-    await page.getByTitle('Settings').click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'System Settings' });
 
-    await dialog.getByRole('button', { name: /appliances/i }).click();
+    await dialog.getByRole('tab', { name: /appliances/i }).click();
     await dialog.getByRole('button', { name: /add new device/i }).click();
 
     await dialog.locator('label:has-text("Device Name")').locator('..').locator('input[type="text"]').fill('Dishwasher');
@@ -183,9 +164,9 @@ test.describe('mocked UI E2E (broad coverage)', () => {
 
     await expect(page.getByText('SunFlow')).toBeVisible();
 
-    await page.getByTitle('Settings').click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'System Settings' });
-    await dialog.getByRole('button', { name: /data import/i }).click();
+    await dialog.getByRole('tab', { name: /data import/i }).click();
 
     // Upload a simple CSV (server endpoints are mocked).
     const csv = 'timestamp,power_pv\n2026-01-01T00:00:00Z,123\n';

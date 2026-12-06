@@ -14,7 +14,6 @@ interface SmartRecommendationsProps {
   soc: number;       // Battery State of Charge %
   forecast: ForecastData | null;
   solcastRateLimited: boolean;
-  todayProduction: number; // kWh
   isDay: boolean; // From Open-Meteo
     sunriseIso?: string;
     sunsetIso?: string;

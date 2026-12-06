@@ -154,7 +154,7 @@ docker run -d \
 
 Once running, access the dashboard at `http://localhost:3000`.
 
-1.  Click the **Settings Icon** (top right).
+1.  Click the **Settings Icon** (top right). On first use SunFlow asks you to **set an admin password**; after that the settings ask for it (see Security below).
 2.  **General:** Enter your Inverter IP (e.g., `192.168.1.50`) and System Capacity.
 3.  **Notifications:** Add your Discord Webhook URL to enable push notifications for Smart Suggestions and Alerts.
 4.  **Forecasting:** Add your Solcast API Key (Free Tier) to enable the "Battery Safe" calculation logic.
@@ -169,7 +169,11 @@ For day-2 ops (backup/restore, upgrades, common issues), see [docs/OPERATIONS.md
 
 SunFlow is intended for self-hosting on a trusted network. If you expose it beyond your LAN, put it behind a reverse proxy with TLS and authentication.
 
-- **Optional admin token (recommended):** set `SUNFLOW_ADMIN_TOKEN` and call write endpoints with `Authorization: Bearer <token>`.
+- **Admin password (since 2.0):** viewing the dashboard is open, every change (settings, tariffs, expenses, CSV import, test notification) needs the admin password. You set it the first time you open the settings; change it or sign out under **Settings → General → Admin access**. Secrets (Solcast key, Discord webhook) are only shown to a logged-in admin.
+- **Forgot the password?** Stop SunFlow, delete `auth.json` in the data folder (e.g. `sunflow-data/auth.json`), start it again and set a new one. Your data stays untouched.
+- **Scripts / API:** set `SUNFLOW_ADMIN_TOKEN` and send `Authorization: Bearer <token>` with write requests.
+- **Opt out:** `SUNFLOW_AUTH_DISABLED=true` restores the open behaviour of 1.x, e.g. if a reverse proxy already handles authentication.
+- **Cross-site protection:** changes are only accepted from SunFlow's own page (or origins listed in `CORS_ORIGIN`), so other websites cannot change your settings through your browser.
 - **CORS allowlist (recommended):** set `CORS_ORIGIN` to a comma-separated list of allowed browser origins (prod defaults to no cross-origin).
 - **Reverse proxy setups:** set `TRUST_PROXY=1` so rate limiting and IP logic work correctly.
 

@@ -506,12 +506,12 @@ const Dashboard: React.FC<DashboardProps> = ({ data, config, error, refreshTrigg
                                 key={item.key}
                                 className="flex items-center justify-between gap-3 bg-slate-900/30 border border-slate-700/50 rounded-xl px-4 py-3"
                             >
-                                <div className="flex items-start gap-3">
-                                    <div className={`p-2 rounded-lg border ${item.done ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' : 'bg-slate-900/40 text-slate-300 border-slate-700'}`}>
+                                <div className="flex items-start gap-3 min-w-0">
+                                    <div className={`shrink-0 p-2 rounded-lg border ${item.done ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' : 'bg-slate-900/40 text-slate-300 border-slate-700'}`}>
                                         <Icon size={16} />
                                     </div>
-                                    <div>
-                                        <div className="flex items-center gap-2">
+                                    <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-x-2">
                                             <div className="text-sm font-medium text-slate-200">{item.label}</div>
                                             {status}
                                         </div>
@@ -562,7 +562,6 @@ const Dashboard: React.FC<DashboardProps> = ({ data, config, error, refreshTrigg
                 soc={data.battery.soc}
                 forecast={forecast}
                 solcastRateLimited={solcastRateLimited}
-                todayProduction={data.energy.today.production}
                 isDay={weather?.current.isDay ?? true} // Fallback to true if loading
                                 sunriseIso={weather?.sun?.sunrise}
                                 sunsetIso={weather?.sun?.sunset}

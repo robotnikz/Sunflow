@@ -1,10 +1,13 @@
 import { expect, test } from '@playwright/test';
 
+import { passAdminGate } from './helpers/adminGate';
+
 const SETTINGS_HEADING = 'System Settings';
 
 async function ensureSettingsOpen(page: any) {
   const heading = page.getByRole('heading', { name: SETTINGS_HEADING });
 
+  await passAdminGate(page, 1500);
   try {
     await heading.waitFor({ state: 'visible', timeout: 1500 });
     return;
@@ -12,7 +15,8 @@ async function ensureSettingsOpen(page: any) {
     // fall through
   }
 
-  await page.getByTitle('Settings').click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await passAdminGate(page);
   await expect(heading).toBeVisible();
 }
 
@@ -45,7 +49,7 @@ test.describe('regression: settings & notifications', () => {
     const inverterIp = dialog.getByPlaceholder('e.g. 192.168.1.50');
     await inverterIp.fill('192.168.1.10');
 
-    const commissioningDate = dialog.locator('input[type="date"]');
+    const commissioningDate = dialog.locator('#sunflow-settings-system-start-date');
     await commissioningDate.fill(new Date().toISOString().split('T')[0]);
 
     await dialog.getByRole('button', { name: /save settings/i }).click();
@@ -69,7 +73,7 @@ test.describe('regression: settings & notifications', () => {
     await ensureSettingsOpen(page);
 
     const dialog = page.getByRole('dialog', { name: SETTINGS_HEADING });
-    await dialog.getByRole('button', { name: /notifications/i }).click();
+    await dialog.getByRole('tab', { name: /notifications/i }).click();
 
     // Enable to allow interacting with the webhook field and Test button.
     await dialog.getByRole('switch', { name: /enable notifications/i }).click();
@@ -80,16 +84,9 @@ test.describe('regression: settings & notifications', () => {
     const differentWebhook = 'https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxyzABCDE_FG';
     await webhookField.fill(differentWebhook);
 
-    let seenMessage: string | null = null;
-    page.once('dialog', async (d) => {
-      seenMessage = d.message();
-      await d.accept();
-    });
-
-    // If the click triggers an alert(), Playwright will wait for the dialog to be handled.
-    // Accept the dialog in the handler above to avoid deadlocks/timeouts.
+    // The app shows a toast (no browser alert) when the webhook was changed but not saved.
     await webhookRow.locator('button[type="button"]').click({ force: true });
-    expect(seenMessage).toContain('Please save settings first');
+    await expect(page.getByText('Please save settings first, then test the notification.')).toBeVisible();
   });
 
   test('data import tab renders uploader UI', async ({ page }) => {
@@ -99,7 +96,7 @@ test.describe('regression: settings & notifications', () => {
     await ensureSettingsOpen(page);
 
     const dialog = page.getByRole('dialog', { name: SETTINGS_HEADING });
-    await dialog.getByRole('button', { name: /data import/i }).click();
+    await dialog.getByRole('tab', { name: /data import/i }).click();
 
     await expect(dialog.getByText('Click to upload CSV')).toBeVisible();
   });
