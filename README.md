@@ -19,6 +19,12 @@
 
 ---
 
+> [!WARNING]
+> **This project is no longer maintained and the repository is archived.**
+> The last release is **[v2.0.0](https://github.com/robotnikz/Sunflow/releases/tag/v2.0.0)** (December 2026): all dependencies current, no known vulnerabilities at release time.
+> The Docker image `ghcr.io/robotnikz/sunflow:2.0.0` (also `latest`) stays available, and the code is MIT licensed, so you are welcome to keep using it or to fork it.
+> There will be no further updates, bug fixes or security fixes, and issues and pull requests are closed.
+
 > [!IMPORTANT]
 > **Hardware requirement:** SunFlow is built specifically for the **Fronius Solar API** and targets the **Fronius Gen24 (Symo/Primo)** inverter family.
 > If you **don't have a Fronius Gen24 inverter with Solar API enabled**, SunFlow will not be able to read live data (other inverter brands/APIs are currently not supported).
