@@ -1,3 +1,15 @@
+# [2.0.0](https://github.com/robotnikz/Sunflow/compare/v1.17.7...v2.0.0) (2026-12-06)
+
+
+### Features
+
+* admin password, security updates and cleanup ([#230](https://github.com/robotnikz/Sunflow/issues/230)) ([3c68175](https://github.com/robotnikz/Sunflow/commit/3c681751960056ae3bcd20da6abade6f53d3ee74))
+
+
+### BREAKING CHANGES
+
+* Changing anything (settings, tariffs, expenses, CSV import, test notification) now requires an admin password; viewing the dashboard stays open. Set the password the first time you open the settings (at least 8 characters). Scripts can keep using SUNFLOW_ADMIN_TOKEN with "Authorization: Bearer <token>". SUNFLOW_AUTH_DISABLED=true restores the open 1.x behaviour, e.g. behind an authenticating reverse proxy. Forgot the password: stop SunFlow, delete auth.json in the data folder and start again. Without login, GET /api/config returns "********" for the Solcast key and Discord webhook, and write requests from a foreign Origin are rejected with 403.
+
 ## [1.17.7](https://github.com/robotnikz/Sunflow/compare/v1.17.6...v1.17.7) (2026-04-28)
 
 
